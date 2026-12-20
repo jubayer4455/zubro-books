@@ -8,7 +8,7 @@ import {
   VALID_RADIO_VOICES,
 } from "@/lib/radio";
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 // 4 verified live Bengali TTS models × 3 healthy Gemini keys = 12-way failover!
 const TTS_MODELS = [
@@ -188,12 +188,16 @@ export async function GET(req: NextRequest) {
       ...keys.slice(0, startOffset),
     ];
 
+    const reqStartMs = Date.now();
+    const DEADLINE_MS = 38_000;
     const now = Date.now();
     let lastStatus = 502;
     let lastError = "TTS generation failed";
 
     for (const model of TTS_MODELS) {
+      if (Date.now() - reqStartMs > DEADLINE_MS) break;
       for (const apiKey of rotatedKeys) {
+        if (Date.now() - reqStartMs > DEADLINE_MS) break;
         if (deadKeys.has(apiKey)) continue;
         const coolKey = `${apiKey}::${model}`;
         if ((rateLimitedUntil.get(coolKey) || 0) > now) continue;
@@ -217,7 +221,7 @@ export async function GET(req: NextRequest) {
                   },
                 },
               }),
-              signal: AbortSignal.timeout(18000),
+              signal: AbortSignal.timeout(10500),
             }
           );
 

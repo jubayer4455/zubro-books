@@ -16,7 +16,7 @@ import {
   VALID_SPEAKER_ROLES,
 } from "@/lib/radio";
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 // Warm-instance 6-hour script cache (v3 key)
 const scriptCache = new Map<
