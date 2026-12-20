@@ -14,6 +14,10 @@ export function getSupabaseClient() {
   });
 }
 
+// Lightweight column projection (excludes heavy ~12KB+ full story `content`) for blazing-fast list loads
+export const BOOK_LIST_COLUMNS =
+  "id,slug,title,subtitle,category,category_label,excerpt,cover_theme,cover_image_url,reading_time_minutes,views_count,likes_count,is_featured,is_published,is_series,series_slug,current_episode,total_episodes,facebook_post_id,published_at";
+
 export interface ZubroBook {
   id: string;
   slug: string;
@@ -22,7 +26,7 @@ export interface ZubroBook {
   category: "masterpiece" | "horror" | "love" | "thriller" | "series" | string;
   category_label: string;
   excerpt: string;
-  content: string;
+  content?: string;
   cover_theme: number;
   cover_image_url: string | null;
   reading_time_minutes: number;

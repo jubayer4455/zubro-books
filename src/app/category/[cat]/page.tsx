@@ -2,6 +2,7 @@ import React from "react";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import {
+  BOOK_LIST_COLUMNS,
   DEFAULT_SETTINGS,
   getSupabaseClient,
   ZubroBook,
@@ -67,7 +68,7 @@ export default async function CategoryPage(context: {
   const [{ data: booksData }, { data: settingsData }] = await Promise.all([
     supabase
       .from("zubro_books")
-      .select("*")
+      .select(BOOK_LIST_COLUMNS)
       .eq("is_published", true)
       .eq("is_archived", false)
       .order("published_at", { ascending: false }),

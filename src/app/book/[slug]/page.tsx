@@ -2,6 +2,7 @@ import React from "react";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import {
+  BOOK_LIST_COLUMNS,
   getSupabaseClient,
   ZubroBook,
   ZubroReaderNote,
@@ -93,23 +94,39 @@ export default async function BookDetailPage(context: {
     notFound();
   }
 
-  const [{ data: related }, { data: notes }] = await Promise.all([
-    supabase
-      .from("zubro_books")
-      .select("*")
-      .eq("is_published", true)
-      .eq("is_archived", false)
-      .neq("slug", slug)
-      .order("published_at", { ascending: false })
-      .limit(3),
-    supabase
-      .from("zubro_reader_notes")
-      .select("id, book_slug, reader_name, note_text, created_at")
-      .eq("book_slug", slug)
-      .eq("is_hidden", false)
-      .order("created_at", { ascending: false })
-      .limit(40),
-  ]);
+  const [{ data: sameCatRelated }, { data: otherRelated }, { data: notes }] =
+    await Promise.all([
+      supabase
+        .from("zubro_books")
+        .select(BOOK_LIST_COLUMNS)
+        .eq("is_published", true)
+        .eq("is_archived", false)
+        .eq("category", book.category)
+        .neq("slug", slug)
+        .order("published_at", { ascending: false })
+        .limit(3),
+      supabase
+        .from("zubro_books")
+        .select(BOOK_LIST_COLUMNS)
+        .eq("is_published", true)
+        .eq("is_archived", false)
+        .neq("slug", slug)
+        .neq("category", book.category)
+        .order("published_at", { ascending: false })
+        .limit(3),
+      supabase
+        .from("zubro_reader_notes")
+        .select("id, book_slug, reader_name, note_text, created_at")
+        .eq("book_slug", slug)
+        .eq("is_hidden", false)
+        .order("created_at", { ascending: false })
+        .limit(40),
+    ]);
+
+  const related = [...(sameCatRelated || []), ...(otherRelated || [])].slice(
+    0,
+    3
+  );
 
   const typedBook = book as ZubroBook;
   const jsonLd = buildBookJsonLd(typedBook);

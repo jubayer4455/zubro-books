@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseClient } from "@/lib/supabase";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
+  const hasVersion = Boolean(req.nextUrl.searchParams.get("v"));
   const supabase = getSupabaseClient();
 
   const { data: book } = await supabase
@@ -31,11 +32,14 @@ export async function GET(
   const cleanBase64 = cover.image_base64.replace(/^data:[^;]+;base64,/, "");
   const buffer = Buffer.from(cleanBase64, "base64");
 
-  return new NextResponse(buffer, {
+  return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {
       "Content-Type": cover.mime_type || "image/png",
-      "Cache-Control": "public, max-age=300, s-maxage=300, stale-while-revalidate=86400",
+      "Content-Length": String(buffer.byteLength),
+      "Cache-Control": hasVersion
+        ? "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000"
+        : "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
     },
   });
 }

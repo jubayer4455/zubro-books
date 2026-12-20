@@ -2,16 +2,31 @@ export type SoundMode = "off" | "rain" | "night" | "river";
 
 /**
  * Pure Web Audio API organic soundscape synthesizer — zero external MP3 dependencies,
- * instant playback, warm analog filtering for late-night Bengali story reading.
+ * instant playback, warm analog filtering for late-night Bengali story reading & radio.
  */
 class AmbientSoundController {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private cleanupTimer: number | null = null;
   private currentMode: SoundMode = "off";
+  private targetVolume = 0.22;
 
   public getMode(): SoundMode {
     return this.currentMode;
+  }
+
+  public setVolume(volume: number) {
+    const clamped = Math.max(0.01, Math.min(0.45, volume));
+    this.targetVolume = clamped;
+    if (this.ctx && this.masterGain) {
+      try {
+        this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.masterGain.gain.linearRampToValueAtTime(
+          clamped,
+          this.ctx.currentTime + 0.35
+        );
+      } catch {}
+    }
   }
 
   public stop() {
@@ -29,7 +44,10 @@ class AmbientSoundController {
     }
   }
 
-  public play(mode: SoundMode) {
+  public play(mode: SoundMode, volume?: number) {
+    if (typeof volume === "number") {
+      this.targetVolume = Math.max(0.01, Math.min(0.45, volume));
+    }
     this.stop();
     if (mode === "off" || typeof window === "undefined") return;
 
@@ -45,7 +63,10 @@ class AmbientSoundController {
 
     const master = ctx.createGain();
     master.gain.setValueAtTime(0.001, ctx.currentTime);
-    master.gain.exponentialRampToValueAtTime(0.22, ctx.currentTime + 1.4);
+    master.gain.exponentialRampToValueAtTime(
+      this.targetVolume,
+      ctx.currentTime + 1.4
+    );
     master.connect(ctx.destination);
     this.masterGain = master;
 
@@ -68,7 +89,6 @@ class AmbientSoundController {
     const filter = ctx.createBiquadFilter();
 
     if (mode === "rain") {
-      // Warm monsoon night rain outside a window
       filter.type = "bandpass";
       filter.frequency.value = 680;
       filter.Q.value = 0.55;
@@ -76,12 +96,11 @@ class AmbientSoundController {
       filter.connect(master);
       noiseSource.start();
     } else if (mode === "river") {
-      // Slow river waves lapping against a wooden boat
       filter.type = "lowpass";
       filter.frequency.value = 340;
       const lfo = ctx.createOscillator();
       const lfoGain = ctx.createGain();
-      lfo.frequency.value = 0.16; // ~6s wave cycle
+      lfo.frequency.value = 0.16;
       lfoGain.gain.value = 180;
       lfo.connect(lfoGain);
       lfoGain.connect(filter.frequency);
@@ -90,7 +109,6 @@ class AmbientSoundController {
       noiseSource.start();
       lfo.start();
     } else if (mode === "night") {
-      // Quiet mofussil midnight wind + subtle distant grandfather clock tick
       filter.type = "lowpass";
       filter.frequency.value = 240;
       const windGain = ctx.createGain();
@@ -100,7 +118,6 @@ class AmbientSoundController {
       windGain.connect(master);
       noiseSource.start();
 
-      // Soft wooden clock tick every 1.25s
       this.cleanupTimer = window.setInterval(() => {
         if (!this.ctx || this.ctx.state !== "running") return;
         const now = this.ctx.currentTime;

@@ -7,13 +7,16 @@ import {
   ArrowUpRight,
   Bookmark,
   Download,
+  Headphones,
   Moon,
+  Radio,
   Search,
   Sun,
 } from "lucide-react";
 import { ZubroBook, ZubroSettings } from "@/lib/supabase";
 import { formatBanglaDate, toBanglaNumber } from "@/lib/chapters";
 import BookCoverArtwork from "./BookCoverArtwork";
+import { useNightRadio } from "./NightRadioProvider";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -48,6 +51,10 @@ export default function BookShelfClient({
 }) {
   const [activeCategory, setActiveCategory] = useState(initialCategory);
   const [searchQuery, setSearchQuery] = useState("");
+  const [remoteSearchItems, setRemoteSearchItems] = useState<ZubroBook[] | null>(
+    null
+  );
+  const [visibleCount, setVisibleCount] = useState(12);
   const [surface, setSurface] = useState<"paper" | "night">("paper");
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, SavedProgress>>(
@@ -55,6 +62,8 @@ export default function BookShelfClient({
   );
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
+  const { openRadio, playBookOnRadio, currentBook: radioBook, isPlaying: radioPlaying } =
+    useNightRadio();
 
   useEffect(() => {
     const savedSurface = localStorage.getItem("zubro_surface");
@@ -129,8 +138,36 @@ export default function BookShelfClient({
     return { book, progress: progressMap[latestSlug] };
   }, [books, progressMap]);
 
+  useEffect(() => {
+    setVisibleCount(12);
+  }, [activeCategory, searchQuery]);
+
+  // Debounced server-side deep search (searches full story text without shipping heavy content on home load!)
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setRemoteSearchItems(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (data?.ok && Array.isArray(data.items)) {
+          setRemoteSearchItems(data.items);
+        }
+      } catch {}
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const filteredBooks = useMemo(() => {
-    return books.filter((b) => {
+    const sourceBooks =
+      searchQuery.trim().length >= 2 && remoteSearchItems !== null
+        ? remoteSearchItems
+        : books;
+
+    return sourceBooks.filter((b) => {
       let catMatch = false;
       if (activeCategory === "all") {
         catMatch = true;
@@ -148,15 +185,23 @@ export default function BookShelfClient({
 
       if (!catMatch) return false;
       if (!searchQuery.trim()) return true;
+      if (remoteSearchItems !== null && searchQuery.trim().length >= 2) {
+        return true;
+      }
       const q = searchQuery.toLowerCase();
       return (
         b.title.toLowerCase().includes(q) ||
         b.subtitle.toLowerCase().includes(q) ||
         b.excerpt.toLowerCase().includes(q) ||
-        b.content.toLowerCase().includes(q)
+        (b.content ? b.content.toLowerCase().includes(q) : false)
       );
     });
-  }, [books, activeCategory, searchQuery, bookmarks]);
+  }, [books, activeCategory, searchQuery, bookmarks, remoteSearchItems]);
+
+  const displayedBooks = useMemo(
+    () => filteredBooks.slice(0, visibleCount),
+    [filteredBooks, visibleCount]
+  );
 
   return (
     <div className="min-h-screen paper-grain flex flex-col">
@@ -230,18 +275,26 @@ export default function BookShelfClient({
 
           <nav
             aria-label="প্রধান নেভিগেশন"
-            className="hidden md:flex items-center gap-6 text-xs tracking-wide text-[var(--ink-secondary)]"
+            className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs tracking-wide text-[var(--ink-secondary)]"
           >
+            <button
+              type="button"
+              onClick={() => openRadio()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--accent-ink)]/50 bg-[var(--accent-soft)] text-[var(--accent-ink)] font-medium hover:bg-[var(--accent-ink)] hover:text-[#FAF7F0] transition-colors"
+            >
+              <Radio className="w-3.5 h-3.5" />
+              <span>রাতের গল্পের রেডিও</span>
+            </button>
             <a
               href="#bookshelf"
-              className="hover:text-[var(--ink-primary)] transition-colors"
+              className="hidden md:inline hover:text-[var(--ink-primary)] transition-colors"
             >
               গ্রন্থতালিকা
             </a>
             {bookmarks.length > 0 && (
               <button
                 onClick={() => setActiveCategory("saved")}
-                className="hover:text-[var(--accent-ink)] transition-colors"
+                className="hidden sm:inline hover:text-[var(--accent-ink)] transition-colors"
               >
                 সংরক্ষিত ({toBanglaNumber(bookmarks.length)})
               </button>
@@ -249,7 +302,7 @@ export default function BookShelfClient({
             {featuredBook && (
               <Link
                 href={`/book/${featuredBook.slug}`}
-                className="hover:text-[var(--accent-ink)] transition-colors"
+                className="hidden md:inline hover:text-[var(--accent-ink)] transition-colors"
               >
                 সর্বশেষ সংযোজন
               </Link>
@@ -324,8 +377,7 @@ export default function BookShelfClient({
                 )}
 
                 <blockquote className="border-l-2 border-[var(--accent-ink)] pl-4 sm:pl-5 py-0.5 font-serifBn text-sm sm:text-[16px] text-[var(--ink-secondary)] leading-[1.95] line-clamp-3">
-                  {featuredBook.excerpt ||
-                    featuredBook.content.slice(0, 240) + "..."}
+                  {featuredBook.excerpt || featuredBook.subtitle}
                 </blockquote>
 
                 <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ink-muted)] border-t border-[var(--rule-hairline)]">
@@ -358,6 +410,15 @@ export default function BookShelfClient({
                     <span>বইটি খুলে পড়ুন</span>
                     <ArrowRight className="w-4 h-4" />
                   </Link>
+
+                  <button
+                    type="button"
+                    onClick={() => playBookOnRadio(featuredBook)}
+                    className="inline-flex items-center gap-2 px-4 py-3 border border-[var(--accent-ink)]/55 text-[var(--accent-ink)] hover:bg-[var(--accent-ink)] hover:text-[#FAF7F0] rounded-[2px] text-xs sm:text-sm font-medium transition-colors"
+                  >
+                    <Headphones className="w-4 h-4" />
+                    <span>রেডিওতে শুনুন</span>
+                  </button>
 
                   <button
                     onClick={(e) => toggleBookmark(e, featuredBook.slug)}
@@ -440,19 +501,40 @@ export default function BookShelfClient({
             </p>
           </div>
         ) : (
+          <>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-12 sm:gap-x-9 sm:gap-y-14">
-            {filteredBooks.map((book) => {
+            {displayedBooks.map((book, idx) => {
               const saved = bookmarks.includes(book.slug);
               const prog = progressMap[book.slug];
+              const isRadioActive = radioBook?.slug === book.slug && radioPlaying;
 
               return (
                 <Link
                   key={book.id}
                   href={`/book/${book.slug}`}
-                  className="group flex flex-col relative"
+                  className={`group flex flex-col relative ${
+                    idx >= 4 ? "deferred-shelf-card" : ""
+                  }`}
                 >
                   <div className="pb-4 border-b border-[var(--rule-hairline)] relative">
                     <BookCoverArtwork book={book} size="md" />
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        playBookOnRadio(book);
+                      }}
+                      title="রাতের গল্পের রেডিওতে শুনুন"
+                      className={`absolute top-2.5 left-2.5 z-30 p-1.5 bg-[var(--bg-sheet)]/92 border border-[var(--rule-hairline)] transition-opacity ${
+                        isRadioActive
+                          ? "opacity-100 text-[var(--accent-ink)] border-[var(--accent-ink)]"
+                          : "opacity-0 group-hover:opacity-100 text-[var(--ink-secondary)] hover:text-[var(--accent-ink)]"
+                      }`}
+                    >
+                      <Headphones className="w-3.5 h-3.5" />
+                    </button>
 
                     <button
                       onClick={(e) => toggleBookmark(e, book.slug)}
@@ -493,13 +575,30 @@ export default function BookShelfClient({
                     </h2>
 
                     <p className="font-serifBn text-xs sm:text-[13px] text-[var(--ink-secondary)] line-clamp-2 leading-[1.75]">
-                      {book.excerpt || book.content.slice(0, 110) + "..."}
+                      {book.excerpt || book.subtitle}
                     </p>
                   </div>
                 </Link>
               );
             })}
           </div>
+
+          {filteredBooks.length > visibleCount && (
+            <div className="mt-12 text-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + 12)}
+                className="inline-flex items-center gap-2 px-7 py-3 border border-[var(--rule-hairline)] hover:border-[var(--ink-primary)] bg-[var(--bg-sheet)] text-sm text-[var(--ink-primary)] rounded-[2px] transition-colors"
+              >
+                <span>
+                  আরও বই দেখুন (বাকি{" "}
+                  {toBanglaNumber(filteredBooks.length - visibleCount)}টি)
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+          </>
         )}
       </main>
 

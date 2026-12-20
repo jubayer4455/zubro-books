@@ -106,7 +106,11 @@ export default function BookCoverArtwork({
             <img
               src={coverSrc!}
               alt={`${book.title} — ${book.category_label || "বাংলা গল্প"} | ZUBRO বইয়ের প্রচ্ছদ`}
-              loading={size === "lg" ? "eager" : "lazy"}
+              width={720}
+              height={1080}
+              loading={size === "lg" ? undefined : "lazy"}
+              decoding="async"
+              fetchPriority={size === "lg" ? "high" : undefined}
               onError={() => setImgFailed(true)}
               className="w-full h-full object-cover block"
             />

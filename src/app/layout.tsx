@@ -6,6 +6,7 @@ import {
   Tiro_Bangla,
 } from "next/font/google";
 import PwaRegistrar from "@/components/PwaRegistrar";
+import { NightRadioProvider } from "@/components/NightRadioProvider";
 import "./globals.css";
 
 const sansBn = Hind_Siliguri({
@@ -137,7 +138,7 @@ export default function RootLayout({
     >
       <body className="min-h-screen antialiased">
         <PwaRegistrar />
-        {children}
+        <NightRadioProvider>{children}</NightRadioProvider>
       </body>
     </html>
   );

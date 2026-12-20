@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   Bookmark,
   Check,
+  Headphones,
   Heart,
   List,
   Quote,
@@ -24,6 +25,7 @@ import {
 import { SoundMode, soundscape } from "@/lib/soundscape";
 import BookCoverArtwork from "./BookCoverArtwork";
 import QuoteCardModal from "./QuoteCardModal";
+import { useNightRadio } from "./NightRadioProvider";
 
 type ReaderPaper = "paper" | "sepia" | "night";
 
@@ -108,9 +110,11 @@ export default function BookReaderView({
   const isSeriesBook = Boolean(book.is_series) || book.category === "series";
   const sectionWord = isSeriesBook ? "পর্ব" : "পরিচ্ছেদ";
   const chapters = useMemo(
-    () => parseStoryIntoChapters(book.content, isSeriesBook),
+    () => parseStoryIntoChapters(book.content || "", isSeriesBook),
     [book.content, isSeriesBook]
   );
+  const { playBookOnRadio, currentBook: radioBook, isPlaying: radioPlaying } =
+    useNightRadio();
 
   const [paper, setPaper] = useState<ReaderPaper>("paper");
   const [fontSize, setFontSize] = useState<number>(20);
@@ -431,6 +435,25 @@ export default function BookReaderView({
           </Link>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs overflow-x-auto no-scrollbar">
+            {/* Listen on Night Story Radio */}
+            <button
+              type="button"
+              onClick={() => {
+                soundscape.stop();
+                setSoundMode("off");
+                playBookOnRadio(book);
+              }}
+              title="রাতের গল্পের রেডিওতে এই গল্পটি শুনুন"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 border rounded-[2px] whitespace-nowrap transition-colors ${
+                radioBook?.slug === book.slug && radioPlaying
+                  ? `${p.accent} border-current font-semibold`
+                  : `${p.rule} ${p.secondary} ${p.hoverAccent}`
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">রেডিওতে শুনুন</span>
+            </button>
+
             {/* Ambient Soundscape Toggle */}
             <button
               onClick={cycleSoundscape}
@@ -639,6 +662,19 @@ export default function BookReaderView({
                           : "বইয়ের পাতা উল্টে পরিচ্ছেদভিত্তিক পড়ুন"}
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundscape.stop();
+                        setSoundMode("off");
+                        playBookOnRadio(book);
+                      }}
+                      className={`inline-flex items-center gap-1 underline underline-offset-4 ${p.accent}`}
+                    >
+                      <Headphones className="w-3 h-3" />
+                      <span>গল্পটি শুনুন (রেডিও)</span>
+                    </button>
 
                     <button
                       onClick={() => setQuoteModalText(defaultQuoteSample)}
