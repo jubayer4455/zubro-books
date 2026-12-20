@@ -879,7 +879,8 @@ export function NightRadioProvider({
       {isOpen && (
         <aside
           aria-label="রাতের গল্পের রেডিও"
-          className="fixed bottom-0 inset-x-0 z-50 bg-[#151210]/97 text-[#EFE8DC] border-t border-[#3A3128] shadow-[0_-12px_40px_rgba(0,0,0,0.45)] backdrop-blur-md"
+          style={{ backgroundColor: "rgba(21, 18, 16, 0.98)" }}
+          className="fixed bottom-0 inset-x-0 z-50 bg-[#151210] text-[#EFE8DC] border-t border-[#3A3128] shadow-[0_-12px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
         >
           <div className="h-[2px] w-full bg-[#2E261F]">
             <div
@@ -1168,7 +1169,8 @@ export function NightRadioProvider({
               </div>
 
               <button
-                onClick={() => setIsExpanded(!isExpanded)}
+                type="button"
+                onClick={() => setIsExpanded((v) => !v)}
                 className="min-w-0 text-left flex-1"
               >
                 <div className="flex items-center gap-2">
@@ -1192,11 +1194,18 @@ export function NightRadioProvider({
                     : isLoading
                     ? "অডিও ড্রামার কণ্ঠ তৈরি হচ্ছে..."
                     : currentBook && activeSegment
-                    ? `${activeSegment.speakerLabel} (${
-                        ALL_CAST_VOICES[activeSegment.voice]?.name || "কথক"
-                      }) · ${toBanglaNumber(segIndex + 1)}/${toBanglaNumber(
-                        Math.max(1, segments.length)
-                      )} · ${displayedSoundLabel}`
+                    ? (() => {
+                        const vName =
+                          ALL_CAST_VOICES[activeSegment.voice]?.name || "কথক";
+                        const who = activeSegment.speakerLabel.includes(vName)
+                          ? activeSegment.speakerLabel
+                          : `${activeSegment.speakerLabel} (${vName})`;
+                        return `${who} · ${toBanglaNumber(
+                          segIndex + 1
+                        )}/${toBanglaNumber(
+                          Math.max(1, segments.length)
+                        )} · ${displayedSoundLabel}`;
+                      })()
                     : "পছন্দের স্টেশন বেছে গল্প শুনুন"}
                 </p>
               </button>
@@ -1235,9 +1244,11 @@ export function NightRadioProvider({
               </button>
 
               <button
-                onClick={() => setIsExpanded(!isExpanded)}
+                type="button"
+                aria-expanded={isExpanded}
+                onClick={() => setIsExpanded((v) => !v)}
                 title={isExpanded ? "সংকুচিত করুন" : "রেডিও স্টুডিও খুলুন"}
-                className="p-2 text-[#C8BCAE] hover:text-[#FAF4EB] transition-colors"
+                className="p-2 text-[#E6DDD0] hover:text-[#FFFFFF] transition-colors"
               >
                 {isExpanded ? (
                   <ChevronDown className="w-4 h-4" />
@@ -1247,9 +1258,10 @@ export function NightRadioProvider({
               </button>
 
               <button
+                type="button"
                 onClick={closeRadio}
                 title="রেডিও বন্ধ করুন"
-                className="p-2 text-[#8C7E6E] hover:text-[#FAF4EB] transition-colors"
+                className="p-2 text-[#C2B6A6] hover:text-[#FFFFFF] transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>

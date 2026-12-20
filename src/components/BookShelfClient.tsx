@@ -360,7 +360,7 @@ export default function BookShelfClient({
         </div>
 
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-4">
-          <Link href="/" className="group inline-flex items-baseline gap-3.5">
+          <Link href="/" className="group inline-flex items-baseline gap-3.5 shrink-0">
             <span className="font-masthead text-2xl sm:text-3xl font-semibold tracking-[0.26em] text-[var(--ink-primary)] group-hover:text-[var(--accent-ink)] transition-colors">
               {settings.site_title}
             </span>
@@ -642,7 +642,7 @@ export default function BookShelfClient({
                         playBookOnRadio(book);
                       }}
                       title="রাতের গল্পের রেডিওতে শুনুন"
-                      className={`absolute top-2.5 left-2.5 z-30 p-1.5 bg-[var(--bg-sheet)]/92 border border-[var(--rule-hairline)] transition-opacity ${
+                      className={`absolute top-2.5 left-2.5 z-30 p-1.5 bg-[var(--bg-sheet)]/95 border border-[var(--rule-hairline)] transition-opacity ${
                         isRadioActive
                           ? "opacity-100 text-[var(--accent-ink)] border-[var(--accent-ink)]"
                           : "opacity-0 group-hover:opacity-100 text-[var(--ink-secondary)] hover:text-[var(--accent-ink)]"

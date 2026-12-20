@@ -327,7 +327,7 @@ export function detectSceneMoodFromText(
   );
   addMatches(
     "horror_eerie",
-    /ভুত|ভূত|আত্মা|অশরীরী|ছায়া|ছায়া|অন্ধকার|কবর|মৃত|মরা|রক্ত|আর্তনাদ|ফিসফিস|ভয়|ভয়|আতঙ্ক|অভিশপ্ত|চমকে|কাঁপ|নিঃশ্বাস|হাহাকার|অলৌকিক|রহস্যময়|হিমশীতল|গা ছমছম|পায়ের শব্দ|পায়ের শব্দ|নক|আয়না|আয়না|রুমাল|ঘ্রাণ|বিচিত্র|কুয়াশার ভেতর|অদৃশ্য/g,
+    /ভুত|ভূত|আত্মা|অশরীরী|ছায়া|ছায়া|অন্ধকার|কবর|মৃত(?!্যু)|মরা|রক্ত(?!ারক্তি)|আর্তনাদ|ফিসফিস|ভয়|ভয়|আতঙ্ক|অভিশপ্ত|চমকে|কাঁপ|নিঃশ্বাস|হাহাকার|অলৌকিক|রহস্যময়|হিমশীতল|গা ছমছম|পায়ের শব্দ|পায়ের শব্দ|নক|আয়না|আয়না|রুমাল|ঘ্রাণ|কুয়াশার ভেতর|অদৃশ্য/g,
     2.6
   );
   addMatches(
@@ -366,7 +366,13 @@ export function detectSceneMoodFromText(
     }
   }
 
-  if (bestMood && bestScore >= 2.2) return bestMood;
+  // Prevent a stray domestic word ("রক্তারক্তি", "চমকে") from turning a romance/drama into a haunted scene!
+  const minThreshold =
+    bestMood === "horror_eerie" &&
+    (category === "love" || category === "masterpiece")
+      ? 4.6
+      : 2.2;
+  if (bestMood && bestScore >= minThreshold) return bestMood;
   if (fallbackMood) return fallbackMood;
 
   if (category === "horror") return "horror_eerie";
