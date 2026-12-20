@@ -121,8 +121,15 @@ export default function BookReaderView({
     () => parseStoryIntoChapters(book.content || "", isSeriesBook),
     [book.content, isSeriesBook]
   );
-  const { playBookOnRadio, currentBook: radioBook, isPlaying: radioPlaying } =
-    useNightRadio();
+  const {
+    playBookOnRadio,
+    jumpToSegmentBySnippet,
+    currentBook: radioBook,
+    isPlaying: radioPlaying,
+    activeSegment: radioActiveSegment,
+  } = useNightRadio();
+  const [readAlongFollow, setReadAlongFollow] = useState<boolean>(true);
+  const didAutoListenRef = React.useRef<boolean>(false);
 
   const [paper, setPaper] = useState<ReaderPaper>("paper");
   const [fontSize, setFontSize] = useState<number>(20);
@@ -215,9 +222,43 @@ export default function BookReaderView({
       .catch(() => {});
 
     return () => {
-      soundscape.stop();
+      if (radioBook?.slug !== book.slug) {
+        soundscape.stop();
+      }
     };
-  }, [book.slug, chapters.length]);
+  }, [book.slug, chapters.length, radioBook?.slug]);
+
+  // Auto-open radio at shared timestamp link (?listen=1&seg=N)
+  useEffect(() => {
+    if (didAutoListenRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("listen") === "1") {
+      didAutoListenRef.current = true;
+      const segParam = Number(params.get("seg") || "0");
+      const startSeg =
+        Number.isInteger(segParam) && segParam >= 0 ? segParam : 0;
+      setPagedMode(false);
+      playBookOnRadio(book, undefined, startSeg);
+    }
+  }, [book, playBookOnRadio]);
+
+  // Smooth Read-Along auto-scroll to the spoken paragraph while listening
+  const isRadioOnThisBook = radioBook?.slug === book.slug && Boolean(radioActiveSegment);
+  const spokenNeedle = useMemo(() => {
+    if (!isRadioOnThisBook || !radioActiveSegment) return "";
+    return (radioActiveSegment.rawSnippet || radioActiveSegment.text || "")
+      .replace(/[“”"‘’\s]+/g, " ")
+      .trim()
+      .slice(0, 22);
+  }, [isRadioOnThisBook, radioActiveSegment]);
+
+  useEffect(() => {
+    if (!isRadioOnThisBook || !spokenNeedle || !readAlongFollow) return;
+    const el = document.querySelector<HTMLElement>('[data-readalong-active="true"]');
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [isRadioOnThisBook, readAlongFollow, spokenNeedle]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -727,25 +768,56 @@ export default function BookReaderView({
                   className="font-serifBn space-y-6 leading-[2.08] tracking-[0.005em]"
                   style={{ fontSize: `${fontSize}px` }}
                 >
-                  {ch.paragraphs.map((para, pIdx) => (
-                    <div key={pIdx} className="group/para relative">
-                      <p
-                        className={`whitespace-pre-line ${
-                          pIdx === 0 ? "story-lead-paragraph" : ""
+                  {ch.paragraphs.map((para, pIdx) => {
+                    const normalizedPara = para
+                      .replace(/[“”"‘’\s]+/g, " ")
+                      .trim();
+                    const isSpokenNow =
+                      Boolean(spokenNeedle) &&
+                      spokenNeedle.length >= 6 &&
+                      normalizedPara.includes(spokenNeedle);
+
+                    return (
+                      <div
+                        key={pIdx}
+                        data-readalong-active={isSpokenNow ? "true" : undefined}
+                        className={`group/para relative transition-colors duration-300 ${
+                          isSpokenNow
+                            ? "bg-[var(--accent-soft)]/70 border-l-2 border-[#CF6D4F] pl-4 -ml-4 pr-2 py-2 rounded-[2px]"
+                            : ""
                         }`}
                       >
-                        {para}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setQuoteModalText(para.slice(0, 320))}
-                        title="এই অনুচ্ছেদ দিয়ে কোট কার্ড তৈরি করুন"
-                        className={`hidden sm:inline-flex opacity-0 group-hover/para:opacity-75 hover:!opacity-100 transition-opacity absolute -right-8 top-1 p-1 ${p.muted}`}
-                      >
-                        <Quote className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                        <p
+                          className={`whitespace-pre-line ${
+                            pIdx === 0 ? "story-lead-paragraph" : ""
+                          }`}
+                        >
+                          {para}
+                        </p>
+                        <div className="hidden sm:flex flex-col gap-1 opacity-0 group-hover/para:opacity-80 hover:!opacity-100 transition-opacity absolute -right-9 top-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReadAlongFollow(true);
+                              jumpToSegmentBySnippet(book, para.slice(0, 120));
+                            }}
+                            title="এই লাইন থেকে রেডিওতে শুনুন"
+                            className={`p-1 ${p.muted} ${p.hoverAccent}`}
+                          >
+                            <Headphones className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuoteModalText(para.slice(0, 320))}
+                            title="এই অনুচ্ছেদ দিয়ে কোট কার্ড তৈরি করুন"
+                            className={`p-1 ${p.muted} ${p.hoverAccent}`}
+                          >
+                            <Quote className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             ))}

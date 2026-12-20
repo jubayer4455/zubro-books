@@ -4,6 +4,7 @@ import {
   buildCastList,
   getRecommendedVoice,
   NarratorVoiceId,
+  RadioCastMember,
   RadioSegment,
   resolveCastVoice,
   SceneMood,
@@ -16,6 +17,23 @@ import {
 
 export const maxDuration = 25;
 
+// Warm-instance 6-hour script cache (saves AI casting calls!)
+const scriptCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    payload: {
+      ok: true;
+      aiDirected: boolean;
+      book: Record<string, unknown>;
+      cast: RadioCastMember[];
+      segments: RadioSegment[];
+    };
+  }
+>();
+
+const deadCastKeys = new Set<string>();
+
 function getCastingGeminiKeys(): string[] {
   const candidates = [
     process.env.GEMINI_API_KEY_4,
@@ -27,7 +45,7 @@ function getCastingGeminiKeys(): string[] {
       candidates
         .flatMap((v) => String(v || "").split(/[\s,;]+/))
         .map((k) => k.trim())
-        .filter((k) => k.length > 10)
+        .filter((k) => k.length > 10 && !deadCastKeys.has(k))
     )
   );
 }
@@ -39,28 +57,18 @@ interface CastAnnotation {
   mood?: string;
 }
 
-/**
- * Lightweight Gemini Flash Lite Audio-Drama Casting Director.
- * Inspects dialogue lines with their immediate context to assign consistent character names,
- * accurate genders/ages (male vs female vs elder vs ghost), and scene ambience mood!
- */
 async function enrichSegmentsWithAICasting(
   segments: RadioSegment[],
   title: string,
   category: string,
   narratorVoice: NarratorVoiceId
 ): Promise<{ segments: RadioSegment[]; aiDirected: boolean }> {
-  const dialogueSegs = segments.filter((s) => s.isDialogue).slice(0, 60);
-  if (dialogueSegs.length === 0) {
-    return { segments, aiDirected: false };
-  }
+  const dialogueSegs = segments.filter((s) => s.isDialogue).slice(0, 65);
+  if (dialogueSegs.length === 0) return { segments, aiDirected: false };
 
   const keys = getCastingGeminiKeys();
-  if (keys.length === 0) {
-    return { segments, aiDirected: false };
-  }
+  if (keys.length === 0) return { segments, aiDirected: false };
 
-  // Compact script view: dialogue line + brief preceding context
   const compactTurns = dialogueSegs.map((s) => {
     const prev = segments[s.index - 1]?.text.slice(-110) || "";
     return `[i=${s.index}] আগে: "${prev}" | সংলাপ: "${s.text.slice(0, 140)}"`;
@@ -80,10 +88,15 @@ async function enrichSegmentsWithAICasting(
 সংলাপ তালিকা:
 ${compactTurns.join("\n")}`;
 
-  const models = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite-preview"];
+  const models = [
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3-flash-preview",
+  ];
 
   for (const model of models) {
     for (const apiKey of keys) {
+      if (deadCastKeys.has(apiKey)) continue;
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
@@ -95,8 +108,8 @@ ${compactTurns.join("\n")}`;
             body: JSON.stringify({
               contents: [{ role: "user", parts: [{ text: prompt }] }],
               generationConfig: {
-                temperature: 0.2,
-                maxOutputTokens: 2048,
+                temperature: 0.15,
+                maxOutputTokens: 2200,
                 responseMimeType: "application/json",
               },
             }),
@@ -104,7 +117,10 @@ ${compactTurns.join("\n")}`;
           }
         );
 
-        if (!res.ok) continue;
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) deadCastKeys.add(apiKey);
+          continue;
+        }
 
         const data = await res.json();
         const rawText = (data.candidates?.[0]?.content?.parts || [])
@@ -121,9 +137,7 @@ ${compactTurns.join("\n")}`;
 
         const byIdx = new Map<number, CastAnnotation>();
         for (const item of parsed) {
-          if (item && Number.isInteger(item.i)) {
-            byIdx.set(item.i, item);
-          }
+          if (item && Number.isInteger(item.i)) byIdx.set(item.i, item);
         }
 
         const updated = segments.map((seg) => {
@@ -167,8 +181,21 @@ export async function GET(
   try {
     const { slug } = await context.params;
     const reqNarrator = (req.nextUrl.searchParams.get("narrator") || "").trim();
-    const supabase = getSupabaseClient();
+    const cacheKey = `${slug}::${reqNarrator || "auto"}`;
 
+    const hit = scriptCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return NextResponse.json(hit.payload, {
+        status: 200,
+        headers: {
+          "Cache-Control":
+            "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000",
+          "X-Zubro-Script-Cache": "MEM",
+        },
+      });
+    }
+
+    const supabase = getSupabaseClient();
     const { data: book, error } = await supabase
       .from("zubro_books")
       .select(
@@ -207,33 +234,41 @@ export async function GET(
     );
 
     const cast = buildCastList(segments);
-
-    return NextResponse.json(
-      {
-        ok: true,
-        aiDirected,
-        book: {
-          slug: book.slug,
-          title: book.title,
-          subtitle: book.subtitle,
-          category: book.category,
-          category_label: book.category_label,
-          cover_image_url: book.cover_image_url,
-          reading_time_minutes: book.reading_time_minutes,
-          recommendedVoice: narratorVoice,
-          totalSegments: segments.length,
-        },
-        cast,
-        segments,
+    const payload = {
+      ok: true as const,
+      aiDirected,
+      book: {
+        slug: book.slug,
+        title: book.title,
+        subtitle: book.subtitle,
+        category: book.category,
+        category_label: book.category_label,
+        cover_image_url: book.cover_image_url,
+        reading_time_minutes: book.reading_time_minutes,
+        recommendedVoice: narratorVoice,
+        totalSegments: segments.length,
       },
-      {
-        status: 200,
-        headers: {
-          "Cache-Control":
-            "public, max-age=1800, s-maxage=86400, stale-while-revalidate=604800",
-        },
-      }
-    );
+      cast,
+      segments,
+    };
+
+    if (scriptCache.size >= 30) {
+      const oldest = scriptCache.keys().next().value;
+      if (oldest) scriptCache.delete(oldest);
+    }
+    scriptCache.set(cacheKey, {
+      expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+      payload,
+    });
+
+    return NextResponse.json(payload, {
+      status: 200,
+      headers: {
+        "Cache-Control":
+          "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000",
+        "X-Zubro-Script-Cache": "GEN",
+      },
+    });
   } catch {
     return NextResponse.json(
       { ok: false, error: "Failed to prepare radio drama script" },

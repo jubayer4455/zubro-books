@@ -5,9 +5,12 @@ import Link from "next/link";
 import {
   ArrowRight,
   ArrowUpRight,
+  Bell,
+  BellRing,
   Bookmark,
   Download,
   Headphones,
+  Heart,
   Moon,
   Radio,
   Search,
@@ -15,6 +18,18 @@ import {
 } from "lucide-react";
 import { ZubroBook, ZubroSettings } from "@/lib/supabase";
 import { formatBanglaDate, toBanglaNumber } from "@/lib/chapters";
+import {
+  getFavorites,
+  getLastRadioSession,
+  getRadioHistory,
+  getSeenBookSlugs,
+  isNotifyOptIn,
+  markBooksSeen,
+  RadioHistoryEntry,
+  toggleFavorite,
+  toggleNewStoryAlerts,
+  triggerNewBookNotification,
+} from "@/lib/user-library";
 import BookCoverArtwork from "./BookCoverArtwork";
 import { useNightRadio } from "./NightRadioProvider";
 
@@ -37,7 +52,7 @@ const CATEGORIES = [
   { id: "horror", label: "অতিপ্রাকৃত ও হরর" },
   { id: "love", label: "প্রেম ও সংসার" },
   { id: "thriller", label: "রহস্য ও থ্রিলার" },
-  { id: "saved", label: "সংরক্ষিত বই" },
+  { id: "saved", label: "আমার লাইব্রেরি" },
 ];
 
 export default function BookShelfClient({
@@ -57,6 +72,11 @@ export default function BookShelfClient({
   const [visibleCount, setVisibleCount] = useState(12);
   const [surface, setSurface] = useState<"paper" | "night">("paper");
   const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [radioHistory, setRadioHistory] = useState<RadioHistoryEntry[]>([]);
+  const [lastRadio, setLastRadio] = useState<RadioHistoryEntry | null>(null);
+  const [alertsOn, setAlertsOn] = useState<boolean>(false);
+  const [newBooksCount, setNewBooksCount] = useState<number>(0);
   const [progressMap, setProgressMap] = useState<Record<string, SavedProgress>>(
     {}
   );
@@ -84,6 +104,23 @@ export default function BookShelfClient({
       if (pr && typeof pr === "object") setProgressMap(pr);
     } catch {}
 
+    setFavorites(getFavorites());
+    setRadioHistory(getRadioHistory());
+    setLastRadio(getLastRadioSession());
+    setAlertsOn(isNotifyOptIn());
+
+    // Detect newly published books/episodes since last visit!
+    const seen = getSeenBookSlugs();
+    if (seen.length > 0 && books.length > 0) {
+      const unseen = books.filter((b) => !seen.includes(b.slug));
+      if (unseen.length > 0) {
+        setNewBooksCount(unseen.length);
+        triggerNewBookNotification(unseen[0].title, unseen[0].slug);
+      }
+    } else if (books.length > 0) {
+      markBooksSeen(books.map((b) => b.slug));
+    }
+
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
@@ -110,6 +147,21 @@ export default function BookShelfClient({
       localStorage.setItem("zubro_bookmarks", JSON.stringify(next));
       return next;
     });
+  };
+
+  const handleToggleFavorite = (e: React.MouseEvent, slug: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setFavorites(toggleFavorite(slug));
+  };
+
+  const handleToggleAlerts = async () => {
+    const res = await toggleNewStoryAlerts();
+    setAlertsOn(res.enabled);
+    if (books.length > 0) {
+      markBooksSeen(books.map((b) => b.slug));
+      setNewBooksCount(0);
+    }
   };
 
   const handleInstallApp = async () => {
@@ -172,7 +224,11 @@ export default function BookShelfClient({
       if (activeCategory === "all") {
         catMatch = true;
       } else if (activeCategory === "saved") {
-        catMatch = bookmarks.includes(b.slug);
+        const recentSlugs = radioHistory.map((h) => h.slug);
+        catMatch =
+          bookmarks.includes(b.slug) ||
+          favorites.includes(b.slug) ||
+          recentSlugs.includes(b.slug);
       } else if (activeCategory === "series") {
         catMatch = Boolean(b.is_series) || b.category === "series";
       } else if (activeCategory === "masterpiece") {
@@ -196,7 +252,7 @@ export default function BookShelfClient({
         (b.content ? b.content.toLowerCase().includes(q) : false)
       );
     });
-  }, [books, activeCategory, searchQuery, bookmarks, remoteSearchItems]);
+  }, [books, activeCategory, searchQuery, bookmarks, favorites, radioHistory, remoteSearchItems]);
 
   const displayedBooks = useMemo(
     () => filteredBooks.slice(0, visibleCount),
@@ -230,6 +286,31 @@ export default function BookShelfClient({
                   <span>অ্যাপ ইনস্টল</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={handleToggleAlerts}
+                className={`relative inline-flex items-center gap-1 transition-colors ${
+                  alertsOn
+                    ? "text-[var(--accent-ink)] font-medium"
+                    : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                }`}
+                title="নতুন গল্প বা পর্ব এলে নোটিফিকেশন পান"
+              >
+                {alertsOn ? (
+                  <BellRing className="w-3.5 h-3.5" />
+                ) : (
+                  <Bell className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {alertsOn ? "অ্যালার্ট চালু" : "নতুন পর্ব"}
+                </span>
+                {newBooksCount > 0 && (
+                  <span className="inline-flex items-center justify-center px-1.5 h-4 rounded-full bg-[var(--accent-ink)] text-[#FAF7F0] text-[10px]">
+                    {toBanglaNumber(newBooksCount)}
+                  </span>
+                )}
+              </button>
 
               <button
                 onClick={toggleSurface}
@@ -311,30 +392,48 @@ export default function BookShelfClient({
         </div>
       </header>
 
-      {continueReadingItem && (
+      {(continueReadingItem || (lastRadio && !radioPlaying)) && (
         <div className="bg-[var(--bg-subtle)]/70 border-b border-[var(--rule-hairline)]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
-            <div className="flex items-center gap-2.5">
-              <span className="text-[var(--accent-ink)] font-medium">
-                অসমাপ্ত পাঠ:
-              </span>
-              <span className="font-displayBn font-medium text-[var(--ink-primary)]">
-                {continueReadingItem.book.title}
-              </span>
-              <span className="text-[var(--ink-muted)] text-xs">
-                (পরিচ্ছেদ{" "}
-                {toBanglaNumber(continueReadingItem.progress.chapterIndex + 1)}/
-                {toBanglaNumber(continueReadingItem.progress.totalChapters)} ·{" "}
-                {toBanglaNumber(continueReadingItem.progress.pct)}% পঠিত)
-              </span>
-            </div>
-            <Link
-              href={`/book/${continueReadingItem.book.slug}`}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-ink)] hover:underline"
-            >
-              <span>যেখানে থেমেছিলেন সেখান থেকে পড়ুন</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            {continueReadingItem ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[var(--accent-ink)] font-medium">
+                  অসমাপ্ত পাঠ:
+                </span>
+                <Link
+                  href={`/book/${continueReadingItem.book.slug}`}
+                  className="font-displayBn font-medium text-[var(--ink-primary)] hover:text-[var(--accent-ink)] underline underline-offset-2"
+                >
+                  {continueReadingItem.book.title}
+                </Link>
+                <span className="text-[var(--ink-muted)] text-xs">
+                  ({toBanglaNumber(continueReadingItem.progress.pct)}% পঠিত)
+                </span>
+              </div>
+            ) : (
+              <div />
+            )}
+
+            {lastRadio && (() => {
+              const radioTarget = books.find((b) => b.slug === lastRadio.slug);
+              if (!radioTarget) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() =>
+                    playBookOnRadio(radioTarget, undefined, lastRadio.segIndex)
+                  }
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-ink)] hover:underline"
+                >
+                  <Headphones className="w-3.5 h-3.5" />
+                  <span>
+                    শোনা চালিয়ে যান: {lastRadio.title} (অংশ{" "}
+                    {toBanglaNumber(lastRadio.segIndex + 1)}/
+                    {toBanglaNumber(Math.max(1, lastRadio.totalSegments))})
+                  </span>
+                </button>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -536,19 +635,42 @@ export default function BookShelfClient({
                       <Headphones className="w-3.5 h-3.5" />
                     </button>
 
-                    <button
-                      onClick={(e) => toggleBookmark(e, book.slug)}
-                      title={saved ? "সংরক্ষণ সরান" : "পরে পড়ার জন্য সংরক্ষণ করুন"}
-                      className={`absolute top-2.5 right-4 z-30 p-1.5 bg-[var(--bg-sheet)]/90 border border-[var(--rule-hairline)] transition-opacity ${
-                        saved
-                          ? "opacity-100 text-[var(--accent-ink)]"
-                          : "opacity-0 group-hover:opacity-100 text-[var(--ink-secondary)]"
-                      }`}
-                    >
-                      <Bookmark
-                        className={`w-3.5 h-3.5 ${saved ? "fill-current" : ""}`}
-                      />
-                    </button>
+                    <div className="absolute top-2.5 right-4 z-30 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => handleToggleFavorite(e, book.slug)}
+                        title={
+                          favorites.includes(book.slug)
+                            ? "প্রিয় তালিকা থেকে সরান"
+                            : "প্রিয় গল্পে যোগ করুন"
+                        }
+                        className={`p-1.5 bg-[var(--bg-sheet)]/90 border border-[var(--rule-hairline)] transition-opacity ${
+                          favorites.includes(book.slug)
+                            ? "opacity-100 text-[#C23B2E]"
+                            : "opacity-0 group-hover:opacity-100 text-[var(--ink-secondary)]"
+                        }`}
+                      >
+                        <Heart
+                          className={`w-3.5 h-3.5 ${
+                            favorites.includes(book.slug) ? "fill-current" : ""
+                          }`}
+                        />
+                      </button>
+
+                      <button
+                        onClick={(e) => toggleBookmark(e, book.slug)}
+                        title={saved ? "সংরক্ষণ সরান" : "পরে পড়ার জন্য সংরক্ষণ করুন"}
+                        className={`p-1.5 bg-[var(--bg-sheet)]/90 border border-[var(--rule-hairline)] transition-opacity ${
+                          saved
+                            ? "opacity-100 text-[var(--accent-ink)]"
+                            : "opacity-0 group-hover:opacity-100 text-[var(--ink-secondary)]"
+                        }`}
+                      >
+                        <Bookmark
+                          className={`w-3.5 h-3.5 ${saved ? "fill-current" : ""}`}
+                        />
+                      </button>
+                    </div>
 
                     {prog && prog.pct > 0 && (
                       <div className="mt-3 h-[2px] w-full bg-[var(--rule-hairline)]">

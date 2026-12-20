@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import Link from "next/link";
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Headphones,
@@ -17,8 +18,10 @@ import {
   Pause,
   Play,
   Radio,
+  Share2,
   SkipBack,
   SkipForward,
+  Sparkles,
   Timer,
   Users,
   Volume2,
@@ -38,9 +41,12 @@ import {
   RadioVoiceId,
   SCENE_MOOD_META,
   SceneMood,
+  SFX_META,
   SpeakerRole,
 } from "@/lib/radio";
 import { SoundMode, soundscape } from "@/lib/soundscape";
+import { getCachedAudioBlob, putCachedAudioBlob } from "@/lib/radio-cache";
+import { saveRadioProgress } from "@/lib/user-library";
 import { toBanglaNumber } from "@/lib/chapters";
 
 type SleepOption = "off" | "15" | "30" | "45" | "end_of_story";
@@ -101,8 +107,16 @@ interface RadioContextValue {
   isPlaying: boolean;
   isLoading: boolean;
   currentBook: ZubroBook | null;
+  activeSegment: RadioSegment | null;
+  activeSegIndex: number;
+  segments: RadioSegment[];
   openRadio: (genre?: RadioGenre) => void;
-  playBookOnRadio: (book: ZubroBook, genre?: RadioGenre) => void;
+  playBookOnRadio: (
+    book: ZubroBook,
+    genre?: RadioGenre,
+    startSeg?: number
+  ) => void;
+  jumpToSegmentBySnippet: (book: ZubroBook, snippetText: string) => void;
   togglePlay: () => void;
   closeRadio: () => void;
 }
@@ -112,8 +126,12 @@ const RadioContext = createContext<RadioContextValue>({
   isPlaying: false,
   isLoading: false,
   currentBook: null,
+  activeSegment: null,
+  activeSegIndex: 0,
+  segments: [],
   openRadio: () => {},
   playBookOnRadio: () => {},
+  jumpToSegmentBySnippet: () => {},
   togglePlay: () => {},
   closeRadio: () => {},
 });
@@ -145,6 +163,8 @@ export function NightRadioProvider({
   const [speed, setSpeed] = useState(1);
   const [ambientChoice, setAmbientChoice] = useState<AmbientChoice>("auto");
   const [activeMood, setActiveMood] = useState<SceneMood>("night_quiet");
+  const [sfxEnabled, setSfxEnabled] = useState(true);
+  const [activeSfxBadge, setActiveSfxBadge] = useState<string>("");
   const [sleepMode, setSleepMode] = useState<SleepOption>("off");
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(
     null
@@ -154,6 +174,7 @@ export function NightRadioProvider({
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [segProgress, setSegProgress] = useState(0);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobCacheRef = useRef<Map<string, string>>(new Map());
@@ -167,12 +188,14 @@ export function NightRadioProvider({
   const playReqIdRef = useRef(0);
   const sleepTimerRef = useRef<number | null>(null);
   const gapTimerRef = useRef<number | null>(null);
+  const sfxBadgeTimerRef = useRef<number | null>(null);
 
   const makeCacheKey = (
     slug: string,
     idx: number,
-    speakerVoice: RadioVoiceId
-  ) => `${slug}::${speakerVoice}::${idx}`;
+    speakerVoice: RadioVoiceId,
+    narrVoice: NarratorVoiceId
+  ) => `v2::${slug}::${narrVoice}::${speakerVoice}::${idx}`;
 
   const fetchAudioBlobUrl = useCallback(
     async (
@@ -181,29 +204,36 @@ export function NightRadioProvider({
       speakerVoice: RadioVoiceId,
       narrVoice: NarratorVoiceId
     ): Promise<string> => {
-      const key = makeCacheKey(slug, idx, speakerVoice);
-      const cached = blobCacheRef.current.get(key);
-      if (cached) return cached;
+      const key = makeCacheKey(slug, idx, speakerVoice, narrVoice);
+      const memUrl = blobCacheRef.current.get(key);
+      if (memUrl) return memUrl;
 
       const existing = inFlightRef.current.get(key);
       if (existing) return existing;
 
       const promise = (async () => {
-        const res = await fetch(
-          `/api/radio/tts?slug=${encodeURIComponent(
-            slug
-          )}&seg=${idx}&voice=${encodeURIComponent(
-            speakerVoice
-          )}&narrator=${encodeURIComponent(narrVoice)}`
-        );
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+        // 1. Check permanent IndexedDB cache first (0ms offline replay!)
+        const idbBlob = await getCachedAudioBlob(key);
+        let blob: Blob;
+        if (idbBlob) {
+          blob = idbBlob;
+        } else {
+          // 2. Otherwise fetch immutable 1-year Edge CDN cached WAV
+          const res = await fetch(
+            `/api/radio/tts?v=2&slug=${encodeURIComponent(
+              slug
+            )}&seg=${idx}&voice=${encodeURIComponent(
+              speakerVoice
+            )}&narrator=${encodeURIComponent(narrVoice)}`
+          );
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          blob = await res.blob();
+          // Persist permanently to IndexedDB in background
+          putCachedAudioBlob(key, blob).catch(() => {});
         }
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
 
-        // Keep memory tidy (cap ~24 cached WAV turns)
-        if (blobCacheRef.current.size >= 24) {
+        const url = URL.createObjectURL(blob);
+        if (blobCacheRef.current.size >= 28) {
           const oldestKey = blobCacheRef.current.keys().next().value;
           if (oldestKey) {
             const oldUrl = blobCacheRef.current.get(oldestKey);
@@ -294,8 +324,10 @@ export function NightRadioProvider({
       idx: number,
       narrVoice: NarratorVoiceId
     ) => {
-      const seg = segs[idx];
+      const clampedIdx = Math.max(0, Math.min(idx, segs.length - 1));
+      const seg = segs[clampedIdx];
       if (!seg) return;
+
       if (gapTimerRef.current !== null) {
         window.clearTimeout(gapTimerRef.current);
         gapTimerRef.current = null;
@@ -304,16 +336,29 @@ export function NightRadioProvider({
       const reqId = ++playReqIdRef.current;
       setIsLoading(true);
       setErrorMsg("");
-      setSegIndex(idx);
+      setSegIndex(clampedIdx);
       setSegProgress(0);
       setActiveMood(seg.sceneMood || "night_quiet");
+
+      // Persist resume position immediately!
+      saveRadioProgress({
+        slug: book.slug,
+        title: book.title,
+        category: book.category,
+        category_label: book.category_label,
+        cover_image_url: book.cover_image_url,
+        segIndex: clampedIdx,
+        totalSegments: segs.length,
+        narratorVoice: narrVoice,
+        updatedAt: Date.now(),
+      });
 
       const turnVoice: RadioVoiceId = seg.voice || narrVoice;
 
       try {
         const audioUrl = await fetchAudioBlobUrl(
           book.slug,
-          idx,
+          clampedIdx,
           turnVoice,
           narrVoice
         );
@@ -322,31 +367,48 @@ export function NightRadioProvider({
         const audio = audioRef.current;
         if (!audio) return;
 
+        // Route TTS through warm FM radio analog mastering chain!
+        soundscape.connectVoiceMastering(audio);
+
+        const moodPace = SCENE_MOOD_META[seg.sceneMood]?.pace ?? 0.98;
         audio.src = audioUrl;
-        audio.playbackRate = speed;
+        audio.playbackRate = Math.max(0.8, Math.min(1.35, speed * moodPace));
         await audio.play();
         setIsPlaying(true);
         setIsLoading(false);
 
         applySoundscapeForSegment(seg, ambientChoice);
 
-        // Gapless audio drama: prefetch next 2 turns immediately in exact character voices!
-        const next1 = segs[idx + 1];
+        // Fire cinema-grade One-Shot SFX when a concrete action cue occurs!
+        if (sfxEnabled && ambientChoice !== "off" && seg.sfxEvent) {
+          soundscape.playOneShotSfx(seg.sfxEvent, 0.22);
+          setActiveSfxBadge(SFX_META[seg.sfxEvent] || "");
+          if (sfxBadgeTimerRef.current !== null) {
+            window.clearTimeout(sfxBadgeTimerRef.current);
+          }
+          sfxBadgeTimerRef.current = window.setTimeout(
+            () => setActiveSfxBadge(""),
+            3500
+          );
+        }
+
+        // Prefetch next 2 turns immediately into IndexedDB + RAM!
+        const next1 = segs[clampedIdx + 1];
         if (next1) {
           fetchAudioBlobUrl(
             book.slug,
-            idx + 1,
+            clampedIdx + 1,
             next1.voice || narrVoice,
             narrVoice
           ).catch(() => {});
         }
-        const next2 = segs[idx + 2];
+        const next2 = segs[clampedIdx + 2];
         if (next2) {
           window.setTimeout(() => {
             if (playReqIdRef.current === reqId) {
               fetchAudioBlobUrl(
                 book.slug,
-                idx + 2,
+                clampedIdx + 2,
                 next2.voice || narrVoice,
                 narrVoice
               ).catch(() => {});
@@ -360,11 +422,11 @@ export function NightRadioProvider({
         setErrorMsg("কণ্ঠস্বর লোড করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
       }
     },
-    [ambientChoice, applySoundscapeForSegment, fetchAudioBlobUrl, speed]
+    [ambientChoice, applySoundscapeForSegment, fetchAudioBlobUrl, sfxEnabled, speed]
   );
 
   const playBookOnRadio = useCallback(
-    async (book: ZubroBook, nextGenre?: RadioGenre) => {
+    async (book: ZubroBook, nextGenre?: RadioGenre, startSeg = 0) => {
       setIsOpen(true);
       setErrorMsg("");
       setCurrentBook(book);
@@ -393,7 +455,7 @@ export function NightRadioProvider({
           setErrorMsg("এই গল্পটির পাঠ্য পাওয়া যায়নি।");
           return;
         }
-        await startPlaybackAt(book, script.segments, 0, chosenNarrator);
+        await startPlaybackAt(book, script.segments, startSeg, chosenNarrator);
       } catch {
         setIsLoading(false);
         setErrorMsg("গল্পটি রেডিওতে লোড করা যায়নি।");
@@ -410,6 +472,54 @@ export function NightRadioProvider({
     ]
   );
 
+  const jumpToSegmentBySnippet = useCallback(
+    async (book: ZubroBook, snippetText: string) => {
+      const needle = snippetText.replace(/[“”"‘’\s]+/g, " ").trim().slice(0, 24);
+      if (!needle) return;
+
+      const chosenNarrator = autoVoice
+        ? getRecommendedVoice(book.category)
+        : narratorVoice;
+
+      if (currentBook?.slug === book.slug && segments.length > 0) {
+        const hit = segments.find(
+          (s) =>
+            s.text.includes(needle) ||
+            (s.rawSnippet && s.rawSnippet.includes(needle.slice(0, 16)))
+        );
+        if (hit) {
+          setIsOpen(true);
+          await startPlaybackAt(book, segments, hit.index, chosenNarrator);
+          return;
+        }
+      }
+
+      setIsOpen(true);
+      setCurrentBook(book);
+      setIsLoading(true);
+      try {
+        const script = await fetchBookScript(book.slug, chosenNarrator);
+        setSegments(script.segments);
+        setCast(script.cast);
+        setAiDirected(script.aiDirected);
+        const hit = script.segments.find(
+          (s) =>
+            s.text.includes(needle) ||
+            (s.rawSnippet && s.rawSnippet.includes(needle.slice(0, 16)))
+        );
+        await startPlaybackAt(
+          book,
+          script.segments,
+          hit ? hit.index : 0,
+          chosenNarrator
+        );
+      } catch {
+        setIsLoading(false);
+      }
+    },
+    [autoVoice, currentBook?.slug, fetchBookScript, narratorVoice, segments, startPlaybackAt]
+  );
+
   const openRadio = useCallback(
     async (targetGenre?: RadioGenre) => {
       const g = targetGenre || genre;
@@ -419,9 +529,9 @@ export function NightRadioProvider({
 
       const items = await loadPlaylist(g);
       if (!currentBook && items.length > 0) {
-        await playBookOnRadio(items[0], g);
+        await playBookOnRadio(items[0], g, 0);
       } else if (targetGenre && items.length > 0) {
-        await playBookOnRadio(items[0], g);
+        await playBookOnRadio(items[0], g, 0);
       }
     },
     [currentBook, genre, loadPlaylist, playBookOnRadio]
@@ -437,7 +547,7 @@ export function NightRadioProvider({
         curIdx === -1
           ? 0
           : (curIdx + direction + playlist.length) % playlist.length;
-      await playBookOnRadio(playlist[nextIdx]);
+      await playBookOnRadio(playlist[nextIdx], undefined, 0);
     },
     [currentBook, playBookOnRadio, playlist]
   );
@@ -448,9 +558,8 @@ export function NightRadioProvider({
     if (segIndex + 1 < segments.length) {
       const prevSeg = segments[segIndex];
       const nextSeg = segments[segIndex + 1];
-      // Natural radio-drama breath gap when speakers change!
       const speakerChanged = prevSeg?.speakerRole !== nextSeg?.speakerRole;
-      const delayMs = speakerChanged ? 230 : 80;
+      const delayMs = speakerChanged ? 240 : 90;
       if (gapTimerRef.current !== null) {
         window.clearTimeout(gapTimerRef.current);
       }
@@ -501,10 +610,12 @@ export function NightRadioProvider({
 
     if (audio.src && !errorMsg) {
       try {
-        audio.playbackRate = speed;
+        soundscape.connectVoiceMastering(audio);
+        const seg = segments[segIndex];
+        const moodPace = seg ? SCENE_MOOD_META[seg.sceneMood]?.pace ?? 0.98 : 1;
+        audio.playbackRate = Math.max(0.8, Math.min(1.35, speed * moodPace));
         await audio.play();
         setIsPlaying(true);
-        const seg = segments[segIndex];
         if (seg) applySoundscapeForSegment(seg, ambientChoice);
         return;
       } catch {}
@@ -574,10 +685,7 @@ export function NightRadioProvider({
           volumeForMood(seg?.sceneMood || activeMood)
         );
       } else {
-        soundscape.play(
-          nextChoice,
-          volumeForMood(nextChoice as SceneMood)
-        );
+        soundscape.play(nextChoice, volumeForMood(nextChoice as SceneMood));
       }
     }
   };
@@ -585,7 +693,12 @@ export function NightRadioProvider({
   const handleSpeedChange = (nextSpeed: number) => {
     setSpeed(nextSpeed);
     if (audioRef.current) {
-      audioRef.current.playbackRate = nextSpeed;
+      const seg = segments[segIndex];
+      const moodPace = seg ? SCENE_MOOD_META[seg.sceneMood]?.pace ?? 0.98 : 1;
+      audioRef.current.playbackRate = Math.max(
+        0.8,
+        Math.min(1.35, nextSpeed * moodPace)
+      );
     }
   };
 
@@ -598,7 +711,16 @@ export function NightRadioProvider({
     }
   };
 
-  // Sleep timer countdown
+  const handleShareMoment = async () => {
+    if (!currentBook) return;
+    const shareUrl = `${window.location.origin}/book/${currentBook.slug}?listen=1&seg=${segIndex}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 2000);
+    } catch {}
+  };
+
   useEffect(() => {
     if (sleepTimerRef.current !== null) {
       window.clearInterval(sleepTimerRef.current);
@@ -628,7 +750,6 @@ export function NightRadioProvider({
     };
   }, [isPlaying, sleepRemainingSec !== null]);
 
-  // Media Session lock-screen controls
   useEffect(() => {
     if (
       typeof navigator === "undefined" ||
@@ -668,6 +789,8 @@ export function NightRadioProvider({
   useEffect(() => {
     return () => {
       if (gapTimerRef.current !== null) window.clearTimeout(gapTimerRef.current);
+      if (sfxBadgeTimerRef.current !== null)
+        window.clearTimeout(sfxBadgeTimerRef.current);
       blobCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
       blobCacheRef.current.clear();
       soundscape.stop();
@@ -675,7 +798,8 @@ export function NightRadioProvider({
   }, []);
 
   const activeSegment = segments[segIndex] || null;
-  const activeMoodMeta = SCENE_MOOD_META[activeMood] || SCENE_MOOD_META.night_quiet;
+  const activeMoodMeta =
+    SCENE_MOOD_META[activeMood] || SCENE_MOOD_META.night_quiet;
   const displayedSoundLabel =
     ambientChoice === "off"
       ? "নীরব"
@@ -697,8 +821,12 @@ export function NightRadioProvider({
         isPlaying,
         isLoading,
         currentBook,
+        activeSegment,
+        activeSegIndex: segIndex,
+        segments,
         openRadio,
         playBookOnRadio,
+        jumpToSegmentBySnippet,
         togglePlay,
         closeRadio,
       }}
@@ -711,9 +839,7 @@ export function NightRadioProvider({
         onEnded={handleSegmentEnded}
         onTimeUpdate={(e) => {
           const el = e.currentTarget;
-          if (el.duration > 0) {
-            setSegProgress(el.currentTime / el.duration);
-          }
+          if (el.duration > 0) setSegProgress(el.currentTime / el.duration);
         }}
         onError={() => {
           if (isPlaying) {
@@ -729,7 +855,6 @@ export function NightRadioProvider({
           aria-label="রাতের গল্পের রেডিও"
           className="fixed bottom-0 inset-x-0 z-50 bg-[#151210]/97 text-[#EFE8DC] border-t border-[#3A3128] shadow-[0_-12px_40px_rgba(0,0,0,0.45)] backdrop-blur-md"
         >
-          {/* Progress Track */}
           <div className="h-[2px] w-full bg-[#2E261F]">
             <div
               className="h-full bg-[#CF6D4F] transition-all duration-300"
@@ -737,31 +862,52 @@ export function NightRadioProvider({
             />
           </div>
 
-          {/* Expandable Audio Drama Studio Drawer */}
           {isExpanded && (
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 border-b border-[#2E261F] max-h-[65vh] overflow-y-auto space-y-4">
-              {/* Genre Stations */}
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                <span className="inline-flex items-center gap-1.5 text-[11px] text-[#CF6D4F] font-medium shrink-0 mr-1">
-                  <Radio className="w-3.5 h-3.5" />
-                  <span>স্টেশন:</span>
-                </span>
-                {RADIO_GENRES.map((g) => (
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 border-b border-[#2E261F] max-h-[66vh] overflow-y-auto space-y-4">
+              {/* Genre Stations + Share Timestamp */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-[#CF6D4F] font-medium shrink-0 mr-1">
+                    <Radio className="w-3.5 h-3.5" />
+                    <span>স্টেশন:</span>
+                  </span>
+                  {RADIO_GENRES.map((g) => (
+                    <button
+                      key={g.id}
+                      onClick={() => openRadio(g.id)}
+                      className={`px-3 py-1 rounded-[2px] text-xs whitespace-nowrap border transition-colors ${
+                        genre === g.id
+                          ? "bg-[#CF6D4F] border-[#CF6D4F] text-[#151210] font-semibold"
+                          : "border-[#3A3128] text-[#C8BCAE] hover:border-[#8C7A68]"
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+
+                {currentBook && (
                   <button
-                    key={g.id}
-                    onClick={() => openRadio(g.id)}
-                    className={`px-3 py-1 rounded-[2px] text-xs whitespace-nowrap border transition-colors ${
-                      genre === g.id
-                        ? "bg-[#CF6D4F] border-[#CF6D4F] text-[#151210] font-semibold"
-                        : "border-[#3A3128] text-[#C8BCAE] hover:border-[#8C7A68]"
-                    }`}
+                    onClick={handleShareMoment}
+                    title="এই অংশটির লিংক কপি করুন"
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 border border-[#3A3128] rounded-[2px] text-[11px] text-[#C8BCAE] hover:border-[#CF6D4F] hover:text-[#FAF3EA] transition-colors"
                   >
-                    {g.label}
+                    {copiedShare ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#8FC99E]" />
+                        <span>কপি হয়েছে</span>
+                      </>
+                    ) : (
+                      <>
+                        <Share2 className="w-3 h-3" />
+                        <span className="hidden sm:inline">অংশ শেয়ার</span>
+                      </>
+                    )}
                   </button>
-                ))}
+                )}
               </div>
 
-              {/* Live Follow-Along Audio Drama Script + Active Speaker & Scene Mood */}
+              {/* Live Follow-Along Audio Drama Script + Speaker, Mood & SFX */}
               {activeSegment && (
                 <div className="bg-[#1D1915] border border-[#322A22] px-4 py-3 rounded-[2px] space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -778,10 +924,14 @@ export function NightRadioProvider({
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-[2px] border text-[10px] ${activeMoodMeta.colorClass}`}
                       >
-                        {ambientChoice === "auto"
-                          ? `আবহ: ${activeMoodMeta.label}`
-                          : `আবহ: ${displayedSoundLabel}`}
+                        আবহ: {displayedSoundLabel}
                       </span>
+                      {activeSfxBadge && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] border border-[#5D4B28] bg-[#2B2314] text-[#F0C878] text-[10px] animate-pulse">
+                          <Sparkles className="w-2.5 h-2.5" />
+                          {activeSfxBadge}
+                        </span>
+                      )}
                       <span className="text-[#9E9080]">
                         {activeSegment.chapterTitle} · অংশ{" "}
                         {toBanglaNumber(segIndex + 1)}/
@@ -793,7 +943,7 @@ export function NightRadioProvider({
                         href={`/book/${currentBook.slug}`}
                         className="text-[#CF6D4F] hover:underline"
                       >
-                        বইটি খুলুন →
+                        বইয়ের পাতায় পড়ুন →
                       </Link>
                     )}
                   </div>
@@ -831,11 +981,11 @@ export function NightRadioProvider({
                 </div>
               )}
 
-              {/* Narrator Voice, Scene-Aware Ambient Soundscape, Speed & Sleep */}
+              {/* Voice, Ambient Mixer, SFX Toggle, Speed & Sleep */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 <div className="space-y-1.5">
                   <p className="text-[11px] text-[#A89B8B]">
-                    মূল কথকের কণ্ঠ (চরিত্রগুলো অটো আলাদা কণ্ঠে বলবে)
+                    মূল কথকের কণ্ঠ (স্টুডিও ওয়ার্ম সাউন্ড · অটো কাস্ট)
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {RADIO_VOICES.map((v) => (
@@ -878,6 +1028,17 @@ export function NightRadioProvider({
                         {opt.label}
                       </button>
                     ))}
+                    <button
+                      onClick={() => setSfxEnabled((v) => !v)}
+                      title="দরজা নক, বজ্রপাত ও পায়ের শব্দের স্পেশাল এফেক্ট"
+                      className={`px-2 py-1 border rounded-[2px] text-[11px] transition-colors ${
+                        sfxEnabled
+                          ? "border-[#DFBA78] text-[#F5D38E] bg-[#2B2212]"
+                          : "border-[#322A22] text-[#7D7165]"
+                      }`}
+                    >
+                      SFX {sfxEnabled ? "চালু" : "বন্ধ"}
+                    </button>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
@@ -940,7 +1101,7 @@ export function NightRadioProvider({
                     return (
                       <button
                         key={b.slug}
-                        onClick={() => playBookOnRadio(b)}
+                        onClick={() => playBookOnRadio(b, undefined, 0)}
                         className={`shrink-0 max-w-[180px] text-left px-3 py-2 border rounded-[2px] transition-colors ${
                           active
                             ? "border-[#CF6D4F] bg-[#CF6D4F]/15 text-[#FAF3EA]"
@@ -961,7 +1122,7 @@ export function NightRadioProvider({
             </div>
           )}
 
-          {/* Compact Persistent Mini-Bar */}
+          {/* Compact Persistent Bar */}
           <div className="max-w-5xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <div className="w-9 h-12 shrink-0 bg-[#251E18] border border-[#3E3328] overflow-hidden flex items-center justify-center">

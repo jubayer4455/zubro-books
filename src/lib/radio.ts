@@ -33,6 +33,18 @@ export type SceneMood =
   | "warm_memory"
   | "night_quiet";
 
+export type SfxType =
+  | "door_knock"
+  | "door_creak"
+  | "thunder_clap"
+  | "footsteps"
+  | "phone_ring"
+  | "radio_static"
+  | "bell_chime"
+  | "heartbeat"
+  | "page_turn"
+  | "wind_gust";
+
 export type RadioGenre =
   | "all"
   | "horror"
@@ -72,49 +84,70 @@ export const ALL_CAST_VOICES: Record<RadioVoiceId, CastVoiceProfile> = {
   Despina: { id: "Despina", name: "তিথি", gender: "female", tone: "প্রাণবন্ত তরুণী" },
 };
 
+export const SFX_META: Record<SfxType, string> = {
+  door_knock: "দরজায় নক",
+  door_creak: "দরজা খোলার শব্দ",
+  thunder_clap: "বজ্রপাত",
+  footsteps: "পায়ের শব্দ",
+  phone_ring: "ফোন বাজছে",
+  radio_static: "রেডিও ঝিরঝির",
+  bell_chime: "ঘণ্টা ধ্বনি",
+  heartbeat: "হৃদস্পন্দন",
+  page_turn: "পাতা উল্টানো",
+  wind_gust: "দমকা হাওয়া",
+};
+
 export const SCENE_MOOD_META: Record<
   SceneMood,
-  { label: string; shortLabel: string; colorClass: string }
+  { label: string; shortLabel: string; colorClass: string; pace: number }
 > = {
   rain_storm: {
     label: "বৃষ্টি ও বজ্রপাত",
     shortLabel: "বৃষ্টি",
     colorClass: "text-[#8CC2E8] border-[#34546B] bg-[#16232E]",
+    pace: 0.97,
   },
   horror_eerie: {
     label: "ভুতুড়ে পরিবেশ",
     shortLabel: "ভুতুড়ে",
     colorClass: "text-[#E88C84] border-[#66312D] bg-[#291514]",
+    pace: 0.95,
   },
   river_boat: {
     label: "নদী ও ঢেউ",
     shortLabel: "নদী",
     colorClass: "text-[#7DC8C0] border-[#2C5652] bg-[#132422]",
+    pace: 0.98,
   },
   train_station: {
     label: "দূরের ট্রেন",
     shortLabel: "ট্রেন",
     colorClass: "text-[#D9B675] border-[#5D4B28] bg-[#261F13]",
+    pace: 1.0,
   },
   forest_night: {
     label: "নিঝুম রাত ও বন",
     shortLabel: "নিঝুম বন",
     colorClass: "text-[#9DC491] border-[#375231] bg-[#162214]",
+    pace: 0.96,
   },
   city_night: {
     label: "রাতের শহর",
     shortLabel: "শহর",
     colorClass: "text-[#B6B8D6] border-[#434563] bg-[#1B1C28]",
+    pace: 1.0,
   },
   warm_memory: {
     label: "স্মৃতি ও নীরবতা",
     shortLabel: "স্মৃতি",
     colorClass: "text-[#E6BA95] border-[#634832] bg-[#261C14]",
+    pace: 0.96,
   },
   night_quiet: {
     label: "নিস্তব্ধ রাত",
     shortLabel: "নিঝুম রাত",
     colorClass: "text-[#C8BCAE] border-[#453B31] bg-[#201C18]",
+    pace: 0.97,
   },
 };
 
@@ -159,7 +192,7 @@ export function resolveCastVoice(
   if (role === "narrator") return narratorVoice;
   switch (role) {
     case "male_1":
-      return narratorVoice === "Orus" ? "Puck" : "Puck";
+      return "Puck";
     case "male_2":
       return narratorVoice === "Charon" ? "Orus" : "Enceladus";
     case "elder_male":
@@ -167,7 +200,7 @@ export function resolveCastVoice(
     case "female_1":
       return narratorVoice === "Aoede" ? "Kore" : "Aoede";
     case "female_2":
-      return narratorVoice === "Aoede" ? "Despina" : "Kore";
+      return narratorVoice === "Aoede" ? "Despina" : "Leda";
     case "elder_female":
       return "Leda";
     case "ghost":
@@ -181,11 +214,13 @@ export interface RadioSegment {
   index: number;
   chapterTitle: string;
   text: string;
+  rawSnippet: string;
   isDialogue: boolean;
   speakerRole: SpeakerRole;
   speakerLabel: string;
   voice: RadioVoiceId;
   sceneMood: SceneMood;
+  sfxEvent?: SfxType;
 }
 
 export interface RadioCastMember {
@@ -193,6 +228,24 @@ export interface RadioCastMember {
   label: string;
   voice: RadioVoiceId;
   voiceName: string;
+}
+
+/**
+ * Detects subtle one-shot sound effects triggered by concrete physical actions in a story line.
+ */
+export function detectOneShotSfx(text: string): SfxType | undefined {
+  const s = String(text || "");
+  if (/দরজায়.*(নক|টোকা|কড়া)|কড়া নাড়|নক করল|টোকা দিল/.test(s)) return "door_knock";
+  if (/দরজা.*(খুল|ক্যাঁচ|চড়ক|ভেজানো)|জানালা.*ক্যাঁচ/.test(s)) return "door_creak";
+  if (/বজ্রপাত|বিদ্যুৎ চমক|বাজ পড়|গর্জে উঠ/.test(s)) return "thunder_clap";
+  if (/পায়ের শব্দ|পায়ের শব্দ|খটখট|হেঁটে এল|পায়ে হেঁটে|সিঁড়ি দিয়ে/.test(s)) return "footsteps";
+  if (/ফোন.*(বেজ|রিং)|কলিং বেল|মোবাইল.*বাজ/.test(s)) return "phone_ring";
+  if (/রেডিও.*(ঝিরঝির|শব্দ|স্ট্যাটিক|ডায়াল|ফ্রিকোয়েন্সি|খচখচ)|ঝিরঝির শব্দ/.test(s)) return "radio_static";
+  if (/ঘণ্টা.*বাজ|ঘড়ির.*ঘণ্টা|ঢং ঢং|টিকটিক/.test(s)) return "bell_chime";
+  if (/বুক.*(ধড়ফড়|ধক|কাঁপ)|হৃদস্পন্দন|শ্বাস বন্ধ/.test(s)) return "heartbeat";
+  if (/পাতা উল্ট|খাতা খুল|চিঠি.*(খুল|ভাঁজ)|লেজার খুল/.test(s)) return "page_turn";
+  if (/দমকা হাওয়া|হঠাৎ বাতাস|ঝড়ো হাওয়া/.test(s)) return "wind_gust";
+  return undefined;
 }
 
 /**
@@ -247,7 +300,7 @@ export function detectSceneMoodFromText(
   );
   addMatches(
     "city_night",
-    /ঢাকা|বাস|রিকশা|রাস্তা|গলি|ফ্ল্যাট|ছাদ|অফিস|ল্যাপটপ|ফোন|শহর|বাজার|হাসপাতাল|অ্যাপার্টমেন্ট|সিঁড়ি|সিঁড়ি|লিফট|কারেন্ট|ট্রাফিক|গাড়ি|গাড়ি|জ্যাম/g,
+    /ঢাকা|বাস|রিকশা|রাস্তা|গলি|ফ্ল্যাট|ছাদ|অফিস|ল্যাপটপ|ফোন|শহর|বাজার|হাসপাতাল|অ্যাপার্টমেন্ট|সিঁড়ি|সিঁড়ি|লিফট|কারেন্ট|ট্রাফিক|গাড়ি|জ্যাম/g,
     1.8
   );
   addMatches(
@@ -266,13 +319,11 @@ export function detectSceneMoodFromText(
     }
   }
 
-  // Sticky hysteresis: keep previous scene atmosphere across short dialogue turns
   if (bestMood && bestScore >= 2.2) return bestMood;
   if (fallbackMood) return fallbackMood;
 
   if (category === "horror") return "horror_eerie";
   if (category === "love") return "warm_memory";
-  if (category === "thriller") return "night_quiet";
   return "night_quiet";
 }
 
@@ -297,7 +348,6 @@ function heuristicCharacterForContext(
     return { role: "female_1", label: "নারী চরিত্র" };
   }
   if (/আমি\s+.*(বললাম|জিজ্ঞেস|উত্তর|ডাকলাম|হাস|কাঁদ)/.test(prevNarrator)) {
-    // First-person speaker uses a distinct voice from narrator when narrator is male
     return narratorVoice === "Aoede"
       ? { role: "female_2", label: "কথকের সংলাপ" }
       : { role: "male_1", label: "কথকের সংলাপ" };
@@ -305,25 +355,33 @@ function heuristicCharacterForContext(
   if (/(ছেলে|ভাই|বন্ধু|স্বামী|নিলয়|রাশেদ|তানভীর|ফাহিম|আরিফ|রাহাত|সাকিব|ইমরান|কবির|মইন|রফিক|জামাল|করিম|সজল)\s*(বলল|বললেন|জিজ্ঞেস|উত্তর|ডাকল)/.test(prevNarrator)) {
     return { role: "male_2", label: "পুরুষ চরিত্র" };
   }
-  // Unattributed alternating dialogue (e.g. husband & wife back-and-forth)
   return alternateIdx % 2 === 0
     ? { role: "male_1", label: "চরিত্র ১" }
     : { role: "female_1", label: "চরিত্র ২" };
 }
 
-function normalizeForHumanNarration(text: string): string {
+/**
+ * Turns literary Bengali prose into natural spoken Bengali cadence so TTS sounds warm and human:
+ * - softens stiff em-dashes and parenthetical translator notes
+ * - smooths abrupt abbreviations like ২৪-বি -> ২৪ বি
+ * - keeps breathing pauses clean and removes decorative markdown chars
+ */
+export function normalizeForHumanNarration(text: string): string {
   return String(text || "")
-    .replace(/[“”"]/g, " ")
-    .replace(/—/g, "... ")
-    .replace(/={2,}/g, " ")
+    .replace(/[“”"‘’]/g, " ")
+    .replace(/\([^)]{1,45}\)/g, " ")
+    .replace(/([০-৯\d]+)-([ক-হA-Za-z]+)/g, "$1 $2")
+    .replace(/[—–]/g, ", ")
+    .replace(/\.{4,}/g, "...")
+    .replace(/={2,}|\*{1,}|#{1,}|`{1,}/g, " ")
+    .replace(/,\s*,+/g, ", ")
+    .replace(/।\s*,/g, "।")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
 
 /**
- * Deterministic Audio Drama Splitter:
- * Breaks a story cleanly into Narrator chunks and quoted Character Dialogue turns,
- * keeping segment indices 100% consistent between /api/radio/book/[slug] and /api/radio/tts!
+ * Deterministic Audio Drama Splitter with Read-Along snippet & One-Shot SFX tagging.
  */
 export function splitStoryIntoRadioSegments(
   rawContent: string,
@@ -345,6 +403,7 @@ export function splitStoryIntoRadioSegments(
       index: 0,
       chapterTitle: "ভূমিকা",
       text: `${cleanTitle}... শুনছেন জুব্রো রাতের গল্পের রেডিও।`,
+      rawSnippet: cleanTitle,
       isDialogue: false,
       speakerRole: "narrator",
       speakerLabel: "কথক",
@@ -369,11 +428,13 @@ export function splitStoryIntoRadioSegments(
         index: segments.length,
         chapterTitle: ch.ordinalTitle,
         text: cleaned,
+        rawSnippet: cleaned.slice(0, 60),
         isDialogue: false,
         speakerRole: "narrator",
         speakerLabel: "কথক",
         voice: narratorVoice,
         sceneMood: currentMood,
+        sfxEvent: detectOneShotSfx(cleaned),
       });
       narrBuffer = "";
     };
@@ -421,10 +482,8 @@ export function splitStoryIntoRadioSegments(
         .trim();
       if (!cleanPara) continue;
 
-      // Update scene mood as paragraph begins
       currentMood = detectSceneMoodFromText(cleanPara, category, currentMood);
 
-      // Extract quoted dialogue segments (supports straight "..." and curly “...”)
       const quoteRegex = /[“"]([^“”"]{4,420})[”"]/g;
       let cursor = 0;
       let foundAnyQuote = false;
@@ -435,20 +494,18 @@ export function splitStoryIntoRadioSegments(
         const quoteRaw = match[1].trim();
         cursor = quoteRegex.lastIndex;
 
-        // Ignore tiny 1-word non-dialogue references like 'চাচি' or single titles
         const wordCount = quoteRaw.split(/\s+/).filter(Boolean).length;
-        const looksLikeSpeech =
-          wordCount >= 2 || /[?!।…]/.test(quoteRaw);
+        const looksLikeSpeech = wordCount >= 2 || /[?!।…]/.test(quoteRaw);
 
         if (!looksLikeSpeech) {
-          appendNarratorText(cleanPara.slice(match.index - before.length, cursor));
+          appendNarratorText(
+            cleanPara.slice(match.index - before.length, cursor)
+          );
           continue;
         }
 
         foundAnyQuote = true;
-        if (before) {
-          appendNarratorText(before);
-        }
+        if (before) appendNarratorText(before);
         flushNarrator();
 
         const cleanedQuote = normalizeForHumanNarration(quoteRaw);
@@ -460,18 +517,23 @@ export function splitStoryIntoRadioSegments(
           dialogueAltCounter++,
           narratorVoice
         );
-
-        currentMood = detectSceneMoodFromText(cleanedQuote, category, currentMood);
+        currentMood = detectSceneMoodFromText(
+          cleanedQuote,
+          category,
+          currentMood
+        );
 
         segments.push({
           index: segments.length,
           chapterTitle: ch.ordinalTitle,
           text: cleanedQuote,
+          rawSnippet: quoteRaw.slice(0, 60),
           isDialogue: true,
           speakerRole: hint.role,
           speakerLabel: hint.label,
           voice: resolveCastVoice(hint.role, narratorVoice),
           sceneMood: currentMood,
+          sfxEvent: detectOneShotSfx(cleanedQuote),
         });
       }
 

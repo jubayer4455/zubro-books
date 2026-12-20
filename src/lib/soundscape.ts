@@ -1,3 +1,5 @@
+import type { SfxType } from "./radio";
+
 export type SoundMode =
   | "off"
   | "rain"
@@ -20,16 +22,17 @@ interface ActiveLayer {
 }
 
 /**
- * Pure Web Audio API organic multi-scene soundscape engine.
- * Supports smooth 1.6s crossfading between story moods (horror drone & creaks, rain + distant thunder,
- * river tide, distant night train clack, forest crickets, city hum, warm memory pad).
+ * Pure Web Audio API organic soundscape + one-shot story SFX + warm FM vocal mastering engine.
+ * Zero external MP3 dependencies, instant 0ms triggering, smooth 1.6s scene crossfades.
  */
 class AmbientSoundController {
   private ctx: AudioContext | null = null;
   private activeLayer: ActiveLayer | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private whiteBuffer: AudioBuffer | null = null;
   private currentMode: SoundMode = "off";
   private targetVolume = 0.14;
+  private masteredElements = new WeakSet<HTMLMediaElement>();
 
   public getMode(): SoundMode {
     return this.currentMode;
@@ -45,11 +48,82 @@ class AmbientSoundController {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.noiseBuffer = this.createBrownNoiseBuffer(this.ctx, 5);
+      this.whiteBuffer = this.createWhiteNoiseBuffer(this.ctx, 3);
     }
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /**
+   * Routes the TTS <audio> element through a warm late-night FM radio mastering chain:
+   * - slight chest warmth (+1.8 dB low-shelf @ 175 Hz)
+   * - gentle digital harshness roll-off (lowpass @ 7.8 kHz)
+   * - subtle broadcast compressor glue
+   * - barely-there warm room reflection so voice feels physically present instead of dry AI!
+   */
+  public connectVoiceMastering(audioEl: HTMLMediaElement) {
+    if (this.masteredElements.has(audioEl)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    try {
+      const src = ctx.createMediaElementSource(audioEl);
+      const lowShelf = ctx.createBiquadFilter();
+      lowShelf.type = "lowshelf";
+      lowShelf.frequency.value = 175;
+      lowShelf.gain.value = 1.8;
+
+      const presence = ctx.createBiquadFilter();
+      presence.type = "peaking";
+      presence.frequency.value = 3200;
+      presence.Q.value = 1.1;
+      presence.gain.value = -1.1; // smooths metallic AI sibilance
+
+      const warmthLp = ctx.createBiquadFilter();
+      warmthLp.type = "lowpass";
+      warmthLp.frequency.value = 7800;
+
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -20;
+      comp.knee.value = 18;
+      comp.ratio.value = 2.6;
+      comp.attack.value = 0.012;
+      comp.release.value = 0.16;
+
+      // Subtle warm room impulse for human intimacy
+      const reverb = ctx.createConvolver();
+      const irLen = Math.floor(ctx.sampleRate * 0.42);
+      const irBuf = ctx.createBuffer(2, irLen, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = irBuf.getChannelData(ch);
+        for (let i = 0; i < irLen; i++) {
+          const decay = Math.pow(1 - i / irLen, 3.2);
+          d[i] = (Math.random() * 2 - 1) * decay * 0.4;
+        }
+      }
+      reverb.buffer = irBuf;
+
+      const dryGain = ctx.createGain();
+      dryGain.gain.value = 0.94;
+      const wetGain = ctx.createGain();
+      wetGain.gain.value = 0.085;
+
+      src.connect(lowShelf);
+      lowShelf.connect(presence);
+      presence.connect(warmthLp);
+      warmthLp.connect(comp);
+
+      comp.connect(dryGain);
+      dryGain.connect(ctx.destination);
+
+      comp.connect(reverb);
+      reverb.connect(wetGain);
+      wetGain.connect(ctx.destination);
+
+      this.masteredElements.add(audioEl);
+    } catch {}
   }
 
   private createBrownNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
@@ -74,6 +148,194 @@ class AmbientSoundController {
       output[i] = (Math.random() * 2 - 1) * 0.65;
     }
     return buffer;
+  }
+
+  /**
+   * Fires a subtle, cinema-grade one-shot story event sound effect synced to the spoken scene!
+   */
+  public playOneShotSfx(sfx: SfxType, volume = 0.24) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer || !this.whiteBuffer) return;
+
+    const now = ctx.currentTime + 0.05;
+    const out = ctx.createGain();
+    out.gain.value = Math.max(0.05, Math.min(0.45, volume));
+    out.connect(ctx.destination);
+
+    if (sfx === "door_knock") {
+      // Three realistic muffled wooden knocks
+      [0, 0.28, 0.56].forEach((offset, idx) => {
+        const osc = ctx.createOscillator();
+        const og = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(140 - idx * 6, now + offset);
+        osc.frequency.exponentialRampToValueAtTime(52, now + offset + 0.08);
+        og.gain.setValueAtTime(0.0001, now + offset);
+        og.gain.linearRampToValueAtTime(0.95, now + offset + 0.008);
+        og.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.12);
+        osc.connect(og);
+        og.connect(out);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.14);
+      });
+    } else if (sfx === "door_creak") {
+      const osc = ctx.createOscillator();
+      const bp = ctx.createBiquadFilter();
+      const og = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(210, now);
+      osc.frequency.linearRampToValueAtTime(295, now + 0.35);
+      osc.frequency.linearRampToValueAtTime(165, now + 1.0);
+      bp.type = "bandpass";
+      bp.frequency.value = 520;
+      bp.Q.value = 5.2;
+      og.gain.setValueAtTime(0.0001, now);
+      og.gain.linearRampToValueAtTime(0.28, now + 0.12);
+      og.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
+      osc.connect(bp);
+      bp.connect(og);
+      og.connect(out);
+      osc.start(now);
+      osc.stop(now + 1.2);
+    } else if (sfx === "thunder_clap") {
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.whiteBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(420, now);
+      bp.frequency.exponentialRampToValueAtTime(85, now + 2.4);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.0001, now);
+      cg.gain.linearRampToValueAtTime(0.9, now + 0.04);
+      cg.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
+      crack.connect(bp);
+      bp.connect(cg);
+      cg.connect(out);
+      crack.start(now);
+      crack.stop(now + 3.3);
+    } else if (sfx === "footsteps") {
+      [0, 0.58, 1.16, 1.78].forEach((offset, idx) => {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 260 + (idx % 2) * 45;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now + offset);
+        g.gain.linearRampToValueAtTime(0.8 - idx * 0.12, now + offset + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.16);
+        src.connect(lp);
+        lp.connect(g);
+        g.connect(out);
+        src.start(now + offset);
+        src.stop(now + offset + 0.2);
+      });
+    } else if (sfx === "phone_ring") {
+      [0, 0.95].forEach((offset) => {
+        [440, 480].forEach((freq) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = freq;
+          g.gain.setValueAtTime(0.0001, now + offset);
+          g.gain.linearRampToValueAtTime(0.16, now + offset + 0.02);
+          g.gain.setValueAtTime(0.16, now + offset + 0.42);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.48);
+          osc.connect(g);
+          g.connect(out);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.5);
+        });
+      });
+    } else if (sfx === "radio_static") {
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(1250, now);
+      bp.frequency.linearRampToValueAtTime(2400, now + 0.35);
+      bp.frequency.linearRampToValueAtTime(980, now + 0.85);
+      bp.Q.value = 1.6;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.32, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(now);
+      src.stop(now + 0.95);
+    } else if (sfx === "bell_chime") {
+      [523.25, 1046.5, 1568].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.24 / (idx + 1), now + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 2.4 - idx * 0.4);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(now);
+        osc.stop(now + 2.5);
+      });
+    } else if (sfx === "heartbeat") {
+      [0, 0.24, 1.0, 1.24].forEach((offset, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(idx % 2 === 0 ? 74 : 62, now + offset);
+        osc.frequency.exponentialRampToValueAtTime(36, now + offset + 0.14);
+        g.gain.setValueAtTime(0.0001, now + offset);
+        g.gain.linearRampToValueAtTime(idx % 2 === 0 ? 0.72 : 0.48, now + offset + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.18);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.2);
+      });
+    } else if (sfx === "page_turn") {
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(2100, now);
+      bp.frequency.exponentialRampToValueAtTime(1100, now + 0.25);
+      bp.Q.value = 1.4;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.24, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(now);
+      src.stop(now + 0.32);
+    } else if (sfx === "wind_gust") {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(180, now);
+      bp.frequency.exponentialRampToValueAtTime(520, now + 0.9);
+      bp.frequency.exponentialRampToValueAtTime(190, now + 2.2);
+      bp.Q.value = 1.6;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.68, now + 0.75);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 2.4);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(now);
+      src.stop(now + 2.5);
+    }
+
+    window.setTimeout(() => {
+      try {
+        out.disconnect();
+      } catch {}
+    }, 4000);
   }
 
   private teardownLayer(layer: ActiveLayer, fadeSeconds = 1.4) {
@@ -137,9 +399,6 @@ class AmbientSoundController {
     return mode;
   }
 
-  /**
-   * Smoothly crossfades to the requested story mood without restarting if already playing.
-   */
   public play(mode: SoundMode, volume?: number) {
     if (typeof volume === "number") {
       this.targetVolume = Math.max(0.01, Math.min(0.42, volume));
@@ -158,7 +417,6 @@ class AmbientSoundController {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
 
-    // Gracefully crossfade out previous scene
     if (this.activeLayer) {
       this.teardownLayer(this.activeLayer, 1.6);
       this.activeLayer = null;
@@ -197,10 +455,9 @@ class AmbientSoundController {
     };
 
     if (normalized === "rain_storm") {
-      // Soft steady rain bed + gentle roof patter
       startBrownLoop("bandpass", 690, 0.48, 0.85);
       const bright = ctx.createBufferSource();
-      bright.buffer = this.createWhiteNoiseBuffer(ctx, 3);
+      bright.buffer = this.whiteBuffer;
       bright.loop = true;
       const hp = ctx.createBiquadFilter();
       hp.type = "highpass";
@@ -213,7 +470,6 @@ class AmbientSoundController {
       bright.start();
       nodes.push(bright, hp, bGain);
 
-      // Occasional distant soft rolling thunder
       const triggerThunder = () => {
         if (!this.ctx || this.ctx.state !== "running" || this.currentMode !== "rain_storm") {
           return;
@@ -237,18 +493,17 @@ class AmbientSoundController {
       };
       timers.push(
         window.setInterval(() => {
-          if (Math.random() < 0.55) triggerThunder();
-        }, 11500)
+          if (Math.random() < 0.5) triggerThunder();
+        }, 12500)
       );
-      timers.push(window.setTimeout(triggerThunder, 2600));
+      timers.push(window.setTimeout(triggerThunder, 3200));
     } else if (normalized === "horror_eerie") {
-      // Haunting minor-second low drone + cold whistling wind
       const droneA = ctx.createOscillator();
       const droneB = ctx.createOscillator();
       droneA.type = "sawtooth";
       droneB.type = "triangle";
-      droneA.frequency.value = 55; // A1
-      droneB.frequency.value = 58.27; // Bb1 eerie slow beating
+      droneA.frequency.value = 55;
+      droneB.frequency.value = 58.27;
       const lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
       lp.frequency.value = 145;
@@ -262,7 +517,6 @@ class AmbientSoundController {
       droneB.start();
       nodes.push(droneA, droneB, lp, dg);
 
-      // Hollow cold wind sweep
       const wind = startBrownLoop("bandpass", 310, 2.2, 0.52);
       const lfo = ctx.createOscillator();
       const lfoGain = ctx.createGain();
@@ -273,13 +527,12 @@ class AmbientSoundController {
       lfo.start();
       nodes.push(lfo, lfoGain);
 
-      // Rare eerie distant creak / chime shimmer
       timers.push(
         window.setInterval(() => {
           if (!this.ctx || this.ctx.state !== "running" || this.currentMode !== "horror_eerie") {
             return;
           }
-          if (Math.random() > 0.55) return;
+          if (Math.random() > 0.52) return;
           const t = this.ctx.currentTime;
           const o = this.ctx.createOscillator();
           const og = this.ctx.createGain();
@@ -297,7 +550,6 @@ class AmbientSoundController {
         }, 7200)
       );
     } else if (normalized === "river_boat") {
-      // Slow rhythmic river tide lapping
       const water = startBrownLoop("lowpass", 320, 0.7, 0.9);
       const lfo = ctx.createOscillator();
       const lfoGain = ctx.createGain();
@@ -308,7 +560,6 @@ class AmbientSoundController {
       lfo.start();
       nodes.push(lfo, lfoGain);
     } else if (normalized === "train_station") {
-      // Night station air + distant rhythmic rail clack-clack
       startBrownLoop("lowpass", 210, 0.7, 0.65);
       timers.push(
         window.setInterval(() => {
@@ -336,7 +587,6 @@ class AmbientSoundController {
         }, 1650)
       );
     } else if (normalized === "forest_night") {
-      // Night breeze + organic crickets
       startBrownLoop("lowpass", 240, 0.6, 0.58);
       timers.push(
         window.setInterval(() => {
@@ -347,8 +597,7 @@ class AmbientSoundController {
           const osc = this.ctx.createOscillator();
           const tg = this.ctx.createGain();
           osc.type = "sine";
-          const pitch = 2400 + Math.random() * 650;
-          osc.frequency.setValueAtTime(pitch, t);
+          osc.frequency.setValueAtTime(2400 + Math.random() * 650, t);
           tg.gain.setValueAtTime(0.0001, t);
           tg.gain.linearRampToValueAtTime(0.018, t + 0.02);
           tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
@@ -359,11 +608,9 @@ class AmbientSoundController {
         }, 850)
       );
     } else if (normalized === "city_night") {
-      // Soft muffled nocturnal city ambience
       startBrownLoop("lowpass", 175, 0.6, 0.8);
       startBrownLoop("bandpass", 420, 1.2, 0.12);
     } else if (normalized === "warm_memory") {
-      // Tender literary warm harmonic pad (A minor / fifth shimmer)
       startBrownLoop("lowpass", 190, 0.5, 0.28);
       [110, 164.81, 220].forEach((freq, idx) => {
         const osc = ctx.createOscillator();
@@ -377,7 +624,6 @@ class AmbientSoundController {
         nodes.push(osc, g);
       });
     } else {
-      // night_quiet
       startBrownLoop("lowpass", 210, 0.6, 0.45);
     }
 
