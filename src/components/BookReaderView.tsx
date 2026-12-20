@@ -749,6 +749,26 @@ export default function BookReaderView({
           )}
 
           {/* Story Chapters & Literary Prose */}
+          {isRadioOnThisBook && (
+            <div className="max-w-[64ch] mx-auto mb-6 flex items-center justify-between gap-2 px-3 py-2 border border-[#CF6D4F]/40 bg-[var(--accent-soft)]/50 rounded-[2px] text-xs">
+              <span className={`inline-flex items-center gap-1.5 ${p.accent} font-medium`}>
+                <Headphones className="w-3.5 h-3.5" />
+                <span>Read-Along চালু আছে</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setReadAlongFollow((v) => !v)}
+                className={`px-2.5 py-0.5 border rounded-[2px] text-[11px] transition-colors ${
+                  readAlongFollow
+                    ? "border-[#CF6D4F] text-[var(--accent-ink)] bg-[var(--bg-sheet)]"
+                    : "border-[var(--rule-hairline)] text-[var(--ink-muted)]"
+                }`}
+              >
+                {readAlongFollow ? "অটো-স্ক্রল চালু" : "অটো-স্ক্রল বন্ধ"}
+              </button>
+            </div>
+          )}
+
           <div className="space-y-14 max-w-[64ch] mx-auto">
             {visibleChapters.map((ch) => (
               <section key={ch.index} className="space-y-7">

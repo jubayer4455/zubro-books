@@ -125,9 +125,25 @@ export default function BookShelfClient({
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
+    const refreshLibraryState = () => {
+      try {
+        const bm = JSON.parse(localStorage.getItem("zubro_bookmarks") || "[]");
+        if (Array.isArray(bm)) setBookmarks(bm);
+      } catch {}
+      try {
+        const pr = JSON.parse(localStorage.getItem("zubro_progress") || "{}");
+        if (pr && typeof pr === "object") setProgressMap(pr);
+      } catch {}
+      setFavorites(getFavorites());
+      setRadioHistory(getRadioHistory());
+      setLastRadio(getLastRadioSession());
+    };
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
-    return () =>
+    window.addEventListener("focus", refreshLibraryState);
+    return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("focus", refreshLibraryState);
+    };
   }, []);
 
   const toggleSurface = () => {

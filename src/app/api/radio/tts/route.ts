@@ -228,7 +228,8 @@ export async function GET(req: NextRequest) {
             if (res.status === 401 || res.status === 403) {
               deadKeys.add(apiKey);
             } else if (res.status === 429) {
-              rateLimitedUntil.set(coolKey, Date.now() + 45_000);
+              // Short cooldown so primary gemini-3.8-flash-tts recovers quickly and timbre stays consistent!
+              rateLimitedUntil.set(coolKey, Date.now() + 20_000);
             }
             continue;
           }

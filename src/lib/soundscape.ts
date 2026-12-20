@@ -72,55 +72,31 @@ class AmbientSoundController {
       const src = ctx.createMediaElementSource(audioEl);
       const lowShelf = ctx.createBiquadFilter();
       lowShelf.type = "lowshelf";
-      lowShelf.frequency.value = 175;
-      lowShelf.gain.value = 1.8;
+      lowShelf.frequency.value = 165;
+      lowShelf.gain.value = 1.4; // subtle natural chest warmth
 
       const presence = ctx.createBiquadFilter();
       presence.type = "peaking";
-      presence.frequency.value = 3200;
-      presence.Q.value = 1.1;
-      presence.gain.value = -1.1; // smooths metallic AI sibilance
+      presence.frequency.value = 3400;
+      presence.Q.value = 1.0;
+      presence.gain.value = -0.8; // gently tames harsh sibilance without dulling consonants
 
       const warmthLp = ctx.createBiquadFilter();
       warmthLp.type = "lowpass";
-      warmthLp.frequency.value = 7800;
+      warmthLp.frequency.value = 11500; // preserves natural human breath & airy realism!
 
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -20;
-      comp.knee.value = 18;
-      comp.ratio.value = 2.6;
-      comp.attack.value = 0.012;
-      comp.release.value = 0.16;
-
-      // Subtle warm room impulse for human intimacy
-      const reverb = ctx.createConvolver();
-      const irLen = Math.floor(ctx.sampleRate * 0.42);
-      const irBuf = ctx.createBuffer(2, irLen, ctx.sampleRate);
-      for (let ch = 0; ch < 2; ch++) {
-        const d = irBuf.getChannelData(ch);
-        for (let i = 0; i < irLen; i++) {
-          const decay = Math.pow(1 - i / irLen, 3.2);
-          d[i] = (Math.random() * 2 - 1) * decay * 0.4;
-        }
-      }
-      reverb.buffer = irBuf;
-
-      const dryGain = ctx.createGain();
-      dryGain.gain.value = 0.94;
-      const wetGain = ctx.createGain();
-      wetGain.gain.value = 0.085;
+      comp.threshold.value = -22;
+      comp.knee.value = 20;
+      comp.ratio.value = 2.0; // gentle broadcast glue — zero pumping
+      comp.attack.value = 0.015;
+      comp.release.value = 0.18;
 
       src.connect(lowShelf);
       lowShelf.connect(presence);
       presence.connect(warmthLp);
       warmthLp.connect(comp);
-
-      comp.connect(dryGain);
-      dryGain.connect(ctx.destination);
-
-      comp.connect(reverb);
-      reverb.connect(wetGain);
-      wetGain.connect(ctx.destination);
+      comp.connect(ctx.destination);
 
       this.masteredElements.add(audioEl);
     } catch {}

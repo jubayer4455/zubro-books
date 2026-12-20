@@ -67,10 +67,15 @@ interface DirectorOutput {
 }
 
 function normalizeLabel(s: string): string {
-  return String(s || "")
+  const cleaned = String(s || "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 28);
+  if (/^(narrator|storyteller|host)$/i.test(cleaned)) return "কথক";
+  if (/^(ghost|spirit)$/i.test(cleaned)) return "অদৃশ্য কণ্ঠ";
+  if (/^(male_?\d*|man)$/i.test(cleaned)) return "পুরুষ চরিত্র";
+  if (/^(female_?\d*|woman)$/i.test(cleaned)) return "নারী চরিত্র";
+  return cleaned;
 }
 
 /**
@@ -323,7 +328,7 @@ ${compactTurns.join("\n")}`;
   };
   const resolvedCharRole = new Map<string, SpeakerRole>();
   for (const [label, role] of characterRoleMap.entries()) {
-    if (narratorName && label === narratorName) {
+    if (label === "কথক" || (narratorName && label === narratorName)) {
       resolvedCharRole.set(label, "narrator");
     } else {
       resolvedCharRole.set(label, pickUniqueRoleForCharacter(role, usedRolesByGender));
@@ -351,7 +356,7 @@ ${compactTurns.join("\n")}`;
     const label = normalizeLabel(ann.speaker || seg.speakerLabel);
     let role: SpeakerRole = seg.speakerRole;
 
-    if (narratorName && label === narratorName) {
+    if (label === "কথক" || (narratorName && label === narratorName)) {
       role = "narrator";
     } else if (resolvedCharRole.has(label)) {
       role = resolvedCharRole.get(label)!;
