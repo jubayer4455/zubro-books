@@ -10,7 +10,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",
     "lucide-react": "^0.475.0",
-    "next": "latest",
+    "next": "^15.5.31",
     "react": "latest",
     "react-dom": "latest"
   },
