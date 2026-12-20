@@ -20,29 +20,42 @@ import {
   SkipBack,
   SkipForward,
   Timer,
+  Users,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
 import { ZubroBook } from "@/lib/supabase";
 import {
+  ALL_CAST_VOICES,
   getRecommendedVoice,
+  NarratorVoiceId,
   RADIO_GENRES,
   RADIO_VOICES,
+  RadioCastMember,
   RadioGenre,
   RadioSegment,
   RadioVoiceId,
+  SCENE_MOOD_META,
+  SceneMood,
+  SpeakerRole,
 } from "@/lib/radio";
 import { SoundMode, soundscape } from "@/lib/soundscape";
 import { toBanglaNumber } from "@/lib/chapters";
 
 type SleepOption = "off" | "15" | "30" | "45" | "end_of_story";
+type AmbientChoice = "auto" | SoundMode;
 
-const SOUND_OPTIONS: { id: SoundMode; label: string }[] = [
+const SOUND_OPTIONS: { id: AmbientChoice; label: string }[] = [
+  { id: "auto", label: "অটো (গল্প অনুযায়ী)" },
+  { id: "horror_eerie", label: "ভুতুড়ে" },
+  { id: "rain_storm", label: "বৃষ্টি" },
+  { id: "river_boat", label: "নদী" },
+  { id: "train_station", label: "ট্রেন" },
+  { id: "forest_night", label: "নিঝুম বন" },
+  { id: "city_night", label: "শহর" },
+  { id: "warm_memory", label: "স্মৃতি" },
   { id: "off", label: "নীরব" },
-  { id: "rain", label: "বৃষ্টি" },
-  { id: "night", label: "নিঝুম রাত" },
-  { id: "river", label: "নদী" },
 ];
 
 const SLEEP_OPTIONS: { id: SleepOption; label: string }[] = [
@@ -54,6 +67,34 @@ const SLEEP_OPTIONS: { id: SleepOption; label: string }[] = [
 ];
 
 const SPEED_OPTIONS = [0.85, 1, 1.15, 1.25];
+
+function speakerBadgeClasses(role: SpeakerRole): string {
+  switch (role) {
+    case "narrator":
+      return "text-[#D4B898] border-[#4A3D31] bg-[#241E18]";
+    case "male_1":
+    case "male_2":
+      return "text-[#8CC2E8] border-[#315069] bg-[#16232E]";
+    case "elder_male":
+      return "text-[#DFBA78] border-[#5E4A25] bg-[#261E11]";
+    case "female_1":
+    case "female_2":
+    case "elder_female":
+      return "text-[#EBA6BD] border-[#663649] bg-[#2A161E]";
+    case "ghost":
+      return "text-[#E68A82] border-[#69302B] bg-[#291312]";
+    default:
+      return "text-[#C8BCAE] border-[#3E352C] bg-[#201B16]";
+  }
+}
+
+function volumeForMood(mood: SceneMood): number {
+  if (mood === "horror_eerie") return 0.115;
+  if (mood === "rain_storm") return 0.1;
+  if (mood === "train_station") return 0.09;
+  if (mood === "warm_memory") return 0.085;
+  return 0.09;
+}
 
 interface RadioContextValue {
   isOpen: boolean;
@@ -94,11 +135,16 @@ export function NightRadioProvider({
 
   const [currentBook, setCurrentBook] = useState<ZubroBook | null>(null);
   const [segments, setSegments] = useState<RadioSegment[]>([]);
+  const [cast, setCast] = useState<RadioCastMember[]>([]);
+  const [aiDirected, setAiDirected] = useState(false);
   const [segIndex, setSegIndex] = useState(0);
-  const [voice, setVoice] = useState<RadioVoiceId>("Charon");
+
+  const [narratorVoice, setNarratorVoice] =
+    useState<NarratorVoiceId>("Charon");
   const [autoVoice, setAutoVoice] = useState(true);
   const [speed, setSpeed] = useState(1);
-  const [ambient, setAmbient] = useState<SoundMode>("rain");
+  const [ambientChoice, setAmbientChoice] = useState<AmbientChoice>("auto");
+  const [activeMood, setActiveMood] = useState<SceneMood>("night_quiet");
   const [sleepMode, setSleepMode] = useState<SleepOption>("off");
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(
     null
@@ -112,16 +158,30 @@ export function NightRadioProvider({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobCacheRef = useRef<Map<string, string>>(new Map());
   const inFlightRef = useRef<Map<string, Promise<string>>>(new Map());
-  const bookSegCacheRef = useRef<Map<string, RadioSegment[]>>(new Map());
+  const bookScriptCacheRef = useRef<
+    Map<
+      string,
+      { segments: RadioSegment[]; cast: RadioCastMember[]; aiDirected: boolean }
+    >
+  >(new Map());
   const playReqIdRef = useRef(0);
   const sleepTimerRef = useRef<number | null>(null);
+  const gapTimerRef = useRef<number | null>(null);
 
-  const makeCacheKey = (slug: string, idx: number, v: RadioVoiceId) =>
-    `${slug}::${v}::${idx}`;
+  const makeCacheKey = (
+    slug: string,
+    idx: number,
+    speakerVoice: RadioVoiceId
+  ) => `${slug}::${speakerVoice}::${idx}`;
 
   const fetchAudioBlobUrl = useCallback(
-    async (slug: string, idx: number, v: RadioVoiceId): Promise<string> => {
-      const key = makeCacheKey(slug, idx, v);
+    async (
+      slug: string,
+      idx: number,
+      speakerVoice: RadioVoiceId,
+      narrVoice: NarratorVoiceId
+    ): Promise<string> => {
+      const key = makeCacheKey(slug, idx, speakerVoice);
       const cached = blobCacheRef.current.get(key);
       if (cached) return cached;
 
@@ -130,9 +190,11 @@ export function NightRadioProvider({
 
       const promise = (async () => {
         const res = await fetch(
-          `/api/radio/tts?slug=${encodeURIComponent(slug)}&seg=${idx}&voice=${encodeURIComponent(
-            v
-          )}`
+          `/api/radio/tts?slug=${encodeURIComponent(
+            slug
+          )}&seg=${idx}&voice=${encodeURIComponent(
+            speakerVoice
+          )}&narrator=${encodeURIComponent(narrVoice)}`
         );
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
@@ -140,8 +202,8 @@ export function NightRadioProvider({
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
 
-        // Keep memory tidy (cap ~18 cached WAV chunks)
-        if (blobCacheRef.current.size >= 18) {
+        // Keep memory tidy (cap ~24 cached WAV turns)
+        if (blobCacheRef.current.size >= 24) {
           const oldestKey = blobCacheRef.current.keys().next().value;
           if (oldestKey) {
             const oldUrl = blobCacheRef.current.get(oldestKey);
@@ -163,17 +225,29 @@ export function NightRadioProvider({
     []
   );
 
-  const fetchBookSegments = useCallback(async (slug: string) => {
-    const cached = bookSegCacheRef.current.get(slug);
-    if (cached) return cached;
+  const fetchBookScript = useCallback(
+    async (slug: string, narrVoice: NarratorVoiceId) => {
+      const cacheKey = `${slug}::${narrVoice}`;
+      const cached = bookScriptCacheRef.current.get(cacheKey);
+      if (cached) return cached;
 
-    const res = await fetch(`/api/radio/book/${encodeURIComponent(slug)}`);
-    if (!res.ok) throw new Error("গল্পের অডিও অংশ লোড করা যায়নি।");
-    const data = await res.json();
-    const segs = (data.segments || []) as RadioSegment[];
-    bookSegCacheRef.current.set(slug, segs);
-    return segs;
-  }, []);
+      const res = await fetch(
+        `/api/radio/book/${encodeURIComponent(
+          slug
+        )}?narrator=${encodeURIComponent(narrVoice)}`
+      );
+      if (!res.ok) throw new Error("গল্পের অডিও স্ক্রিপ্ট লোড করা যায়নি।");
+      const data = await res.json();
+      const payload = {
+        segments: (data.segments || []) as RadioSegment[],
+        cast: (data.cast || []) as RadioCastMember[],
+        aiDirected: Boolean(data.aiDirected),
+      };
+      bookScriptCacheRef.current.set(cacheKey, payload);
+      return payload;
+    },
+    []
+  );
 
   const loadPlaylist = useCallback(
     async (targetGenre: RadioGenre): Promise<ZubroBook[]> => {
@@ -195,22 +269,54 @@ export function NightRadioProvider({
     []
   );
 
+  const applySoundscapeForSegment = useCallback(
+    (seg: RadioSegment, choice: AmbientChoice) => {
+      const mood = seg.sceneMood || "night_quiet";
+      setActiveMood(mood);
+      if (choice === "off") {
+        soundscape.stop();
+        return;
+      }
+      const modeToPlay: SoundMode = choice === "auto" ? mood : choice;
+      const vol =
+        choice === "auto"
+          ? volumeForMood(mood)
+          : volumeForMood((modeToPlay as SceneMood) || "night_quiet");
+      soundscape.play(modeToPlay, vol);
+    },
+    []
+  );
+
   const startPlaybackAt = useCallback(
     async (
       book: ZubroBook,
       segs: RadioSegment[],
       idx: number,
-      targetVoice: RadioVoiceId
+      narrVoice: NarratorVoiceId
     ) => {
-      if (!segs[idx]) return;
+      const seg = segs[idx];
+      if (!seg) return;
+      if (gapTimerRef.current !== null) {
+        window.clearTimeout(gapTimerRef.current);
+        gapTimerRef.current = null;
+      }
+
       const reqId = ++playReqIdRef.current;
       setIsLoading(true);
       setErrorMsg("");
       setSegIndex(idx);
       setSegProgress(0);
+      setActiveMood(seg.sceneMood || "night_quiet");
+
+      const turnVoice: RadioVoiceId = seg.voice || narrVoice;
 
       try {
-        const audioUrl = await fetchAudioBlobUrl(book.slug, idx, targetVoice);
+        const audioUrl = await fetchAudioBlobUrl(
+          book.slug,
+          idx,
+          turnVoice,
+          narrVoice
+        );
         if (playReqIdRef.current !== reqId) return;
 
         const audio = audioRef.current;
@@ -222,13 +328,30 @@ export function NightRadioProvider({
         setIsPlaying(true);
         setIsLoading(false);
 
-        if (ambient !== "off") {
-          soundscape.play(ambient, 0.085);
-        }
+        applySoundscapeForSegment(seg, ambientChoice);
 
-        // Prefetch next segment immediately for gapless storytelling
-        if (segs[idx + 1]) {
-          fetchAudioBlobUrl(book.slug, idx + 1, targetVoice).catch(() => {});
+        // Gapless audio drama: prefetch next 2 turns immediately in exact character voices!
+        const next1 = segs[idx + 1];
+        if (next1) {
+          fetchAudioBlobUrl(
+            book.slug,
+            idx + 1,
+            next1.voice || narrVoice,
+            narrVoice
+          ).catch(() => {});
+        }
+        const next2 = segs[idx + 2];
+        if (next2) {
+          window.setTimeout(() => {
+            if (playReqIdRef.current === reqId) {
+              fetchAudioBlobUrl(
+                book.slug,
+                idx + 2,
+                next2.voice || narrVoice,
+                narrVoice
+              ).catch(() => {});
+            }
+          }, 900);
         }
       } catch {
         if (playReqIdRef.current !== reqId) return;
@@ -237,7 +360,7 @@ export function NightRadioProvider({
         setErrorMsg("কণ্ঠস্বর লোড করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
       }
     },
-    [ambient, fetchAudioBlobUrl, speed]
+    [ambientChoice, applySoundscapeForSegment, fetchAudioBlobUrl, speed]
   );
 
   const playBookOnRadio = useCallback(
@@ -246,8 +369,10 @@ export function NightRadioProvider({
       setErrorMsg("");
       setCurrentBook(book);
 
-      const chosenVoice = autoVoice ? getRecommendedVoice(book.category) : voice;
-      if (autoVoice) setVoice(chosenVoice);
+      const chosenNarrator = autoVoice
+        ? getRecommendedVoice(book.category)
+        : narratorVoice;
+      if (autoVoice) setNarratorVoice(chosenNarrator);
 
       if (nextGenre && nextGenre !== genre) {
         setGenre(nextGenre);
@@ -258,20 +383,31 @@ export function NightRadioProvider({
 
       setIsLoading(true);
       try {
-        const segs = await fetchBookSegments(book.slug);
-        setSegments(segs);
-        if (segs.length === 0) {
+        const script = await fetchBookScript(book.slug, chosenNarrator);
+        setSegments(script.segments);
+        setCast(script.cast);
+        setAiDirected(script.aiDirected);
+
+        if (script.segments.length === 0) {
           setIsLoading(false);
           setErrorMsg("এই গল্পটির পাঠ্য পাওয়া যায়নি।");
           return;
         }
-        await startPlaybackAt(book, segs, 0, chosenVoice);
+        await startPlaybackAt(book, script.segments, 0, chosenNarrator);
       } catch {
         setIsLoading(false);
         setErrorMsg("গল্পটি রেডিওতে লোড করা যায়নি।");
       }
     },
-    [autoVoice, fetchBookSegments, genre, loadPlaylist, playlist.length, startPlaybackAt, voice]
+    [
+      autoVoice,
+      fetchBookScript,
+      genre,
+      loadPlaylist,
+      narratorVoice,
+      playlist.length,
+      startPlaybackAt,
+    ]
   );
 
   const openRadio = useCallback(
@@ -310,7 +446,17 @@ export function NightRadioProvider({
     if (!currentBook || segments.length === 0) return;
 
     if (segIndex + 1 < segments.length) {
-      await startPlaybackAt(currentBook, segments, segIndex + 1, voice);
+      const prevSeg = segments[segIndex];
+      const nextSeg = segments[segIndex + 1];
+      // Natural radio-drama breath gap when speakers change!
+      const speakerChanged = prevSeg?.speakerRole !== nextSeg?.speakerRole;
+      const delayMs = speakerChanged ? 230 : 80;
+      if (gapTimerRef.current !== null) {
+        window.clearTimeout(gapTimerRef.current);
+      }
+      gapTimerRef.current = window.setTimeout(() => {
+        startPlaybackAt(currentBook, segments, segIndex + 1, narratorVoice);
+      }, delayMs);
       return;
     }
 
@@ -322,9 +468,16 @@ export function NightRadioProvider({
       return;
     }
 
-    // Auto-advance seamlessly to the next story in the radio playlist!
     await skipBook(1);
-  }, [currentBook, segIndex, segments, skipBook, sleepMode, startPlaybackAt, voice]);
+  }, [
+    currentBook,
+    narratorVoice,
+    segIndex,
+    segments,
+    skipBook,
+    sleepMode,
+    startPlaybackAt,
+  ]);
 
   const togglePlay = useCallback(async () => {
     const audio = audioRef.current;
@@ -332,6 +485,10 @@ export function NightRadioProvider({
 
     if (isPlaying) {
       audio.pause();
+      if (gapTimerRef.current !== null) {
+        window.clearTimeout(gapTimerRef.current);
+        gapTimerRef.current = null;
+      }
       setIsPlaying(false);
       soundscape.stop();
       return;
@@ -347,28 +504,34 @@ export function NightRadioProvider({
         audio.playbackRate = speed;
         await audio.play();
         setIsPlaying(true);
-        if (ambient !== "off") soundscape.play(ambient, 0.085);
+        const seg = segments[segIndex];
+        if (seg) applySoundscapeForSegment(seg, ambientChoice);
         return;
       } catch {}
     }
 
-    await startPlaybackAt(currentBook, segments, segIndex, voice);
+    await startPlaybackAt(currentBook, segments, segIndex, narratorVoice);
   }, [
-    ambient,
+    ambientChoice,
+    applySoundscapeForSegment,
     currentBook,
     errorMsg,
     genre,
     isPlaying,
+    narratorVoice,
     openRadio,
     segIndex,
     segments,
     speed,
     startPlaybackAt,
-    voice,
   ]);
 
   const closeRadio = useCallback(() => {
     playReqIdRef.current++;
+    if (gapTimerRef.current !== null) {
+      window.clearTimeout(gapTimerRef.current);
+      gapTimerRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.src = "";
@@ -380,19 +543,42 @@ export function NightRadioProvider({
     setIsExpanded(false);
   }, []);
 
-  const handleVoiceChange = async (nextVoice: RadioVoiceId) => {
+  const handleNarratorChange = async (nextNarrator: NarratorVoiceId) => {
     setAutoVoice(false);
-    setVoice(nextVoice);
-    if (currentBook && segments.length > 0 && isOpen) {
-      await startPlaybackAt(currentBook, segments, segIndex, nextVoice);
+    setNarratorVoice(nextNarrator);
+    if (currentBook && isOpen) {
+      try {
+        const script = await fetchBookScript(currentBook.slug, nextNarrator);
+        setSegments(script.segments);
+        setCast(script.cast);
+        setAiDirected(script.aiDirected);
+        await startPlaybackAt(
+          currentBook,
+          script.segments,
+          Math.min(segIndex, Math.max(0, script.segments.length - 1)),
+          nextNarrator
+        );
+      } catch {}
     }
   };
 
-  const handleAmbientChange = (nextMode: SoundMode) => {
-    setAmbient(nextMode);
+  const handleAmbientChange = (nextChoice: AmbientChoice) => {
+    setAmbientChoice(nextChoice);
     if (isPlaying) {
-      if (nextMode === "off") soundscape.stop();
-      else soundscape.play(nextMode, 0.085);
+      const seg = segments[segIndex];
+      if (nextChoice === "off") {
+        soundscape.stop();
+      } else if (nextChoice === "auto") {
+        soundscape.play(
+          seg?.sceneMood || activeMood,
+          volumeForMood(seg?.sceneMood || activeMood)
+        );
+      } else {
+        soundscape.play(
+          nextChoice,
+          volumeForMood(nextChoice as SceneMood)
+        );
+      }
     }
   };
 
@@ -442,32 +628,46 @@ export function NightRadioProvider({
     };
   }, [isPlaying, sleepRemainingSec !== null]);
 
-  // Media Session API for lock-screen & Bluetooth headphones
+  // Media Session lock-screen controls
   useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !currentBook) {
+    if (
+      typeof navigator === "undefined" ||
+      !("mediaSession" in navigator) ||
+      !currentBook
+    ) {
       return;
     }
     try {
+      const seg = segments[segIndex];
+      const speakerInfo = seg
+        ? `${seg.speakerLabel} · ${ALL_CAST_VOICES[seg.voice]?.name || ""}`
+        : RADIO_VOICES.find((v) => v.id === narratorVoice)?.name || "কথক";
       navigator.mediaSession.metadata = new MediaMetadata({
         title: currentBook.title,
-        artist: `ZUBRO রাতের গল্পের রেডিও · ${
-          RADIO_VOICES.find((v) => v.id === voice)?.name || "কথক"
-        }`,
-        album: currentBook.category_label || "ZUBRO ডিজিটাল বইঘর",
+        artist: `ZUBRO অডিও ড্রামা · ${speakerInfo}`,
+        album: currentBook.category_label || "ZUBRO রাতের গল্পের রেডিও",
         artwork: currentBook.cover_image_url
-          ? [{ src: currentBook.cover_image_url, sizes: "720x1080", type: "image/png" }]
+          ? [
+              {
+                src: currentBook.cover_image_url,
+                sizes: "720x1080",
+                type: "image/jpeg",
+              },
+            ]
           : [],
       });
       navigator.mediaSession.setActionHandler("play", () => togglePlay());
       navigator.mediaSession.setActionHandler("pause", () => togglePlay());
-      navigator.mediaSession.setActionHandler("previoustrack", () => skipBook(-1));
+      navigator.mediaSession.setActionHandler("previoustrack", () =>
+        skipBook(-1)
+      );
       navigator.mediaSession.setActionHandler("nexttrack", () => skipBook(1));
     } catch {}
-  }, [currentBook, skipBook, togglePlay, voice]);
+  }, [currentBook, narratorVoice, segIndex, segments, skipBook, togglePlay]);
 
-  // Cleanup object URLs on unmount
   useEffect(() => {
     return () => {
+      if (gapTimerRef.current !== null) window.clearTimeout(gapTimerRef.current);
       blobCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
       blobCacheRef.current.clear();
       soundscape.stop();
@@ -475,6 +675,13 @@ export function NightRadioProvider({
   }, []);
 
   const activeSegment = segments[segIndex] || null;
+  const activeMoodMeta = SCENE_MOOD_META[activeMood] || SCENE_MOOD_META.night_quiet;
+  const displayedSoundLabel =
+    ambientChoice === "off"
+      ? "নীরব"
+      : ambientChoice === "auto"
+      ? activeMoodMeta.shortLabel
+      : SOUND_OPTIONS.find((s) => s.id === ambientChoice)?.label || "";
   const overallPct =
     segments.length > 0
       ? Math.min(
@@ -522,7 +729,7 @@ export function NightRadioProvider({
           aria-label="রাতের গল্পের রেডিও"
           className="fixed bottom-0 inset-x-0 z-50 bg-[#151210]/97 text-[#EFE8DC] border-t border-[#3A3128] shadow-[0_-12px_40px_rgba(0,0,0,0.45)] backdrop-blur-md"
         >
-          {/* Thin Radio Progress Track */}
+          {/* Progress Track */}
           <div className="h-[2px] w-full bg-[#2E261F]">
             <div
               className="h-full bg-[#CF6D4F] transition-all duration-300"
@@ -530,9 +737,9 @@ export function NightRadioProvider({
             />
           </div>
 
-          {/* Expandable Midnight Radio Studio Drawer */}
+          {/* Expandable Audio Drama Studio Drawer */}
           {isExpanded && (
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 border-b border-[#2E261F] max-h-[62vh] overflow-y-auto space-y-4">
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 border-b border-[#2E261F] max-h-[65vh] overflow-y-auto space-y-4">
               {/* Genre Stations */}
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-[#CF6D4F] font-medium shrink-0 mr-1">
@@ -554,15 +761,33 @@ export function NightRadioProvider({
                 ))}
               </div>
 
-              {/* Live Follow-Along Story Transcript */}
+              {/* Live Follow-Along Audio Drama Script + Active Speaker & Scene Mood */}
               {activeSegment && (
-                <div className="bg-[#1D1915] border border-[#322A22] px-4 py-3 rounded-[2px]">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#B8A896] mb-1.5">
-                    <span>
-                      {activeSegment.chapterTitle} · অংশ{" "}
-                      {toBanglaNumber(segIndex + 1)}/
-                      {toBanglaNumber(segments.length)}
-                    </span>
+                <div className="bg-[#1D1915] border border-[#322A22] px-4 py-3 rounded-[2px] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] border font-medium ${speakerBadgeClasses(
+                          activeSegment.speakerRole
+                        )}`}
+                      >
+                        {activeSegment.speakerLabel} ·{" "}
+                        {ALL_CAST_VOICES[activeSegment.voice]?.name ||
+                          activeSegment.voice}
+                      </span>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-[2px] border text-[10px] ${activeMoodMeta.colorClass}`}
+                      >
+                        {ambientChoice === "auto"
+                          ? `আবহ: ${activeMoodMeta.label}`
+                          : `আবহ: ${displayedSoundLabel}`}
+                      </span>
+                      <span className="text-[#9E9080]">
+                        {activeSegment.chapterTitle} · অংশ{" "}
+                        {toBanglaNumber(segIndex + 1)}/
+                        {toBanglaNumber(segments.length)}
+                      </span>
+                    </div>
                     {currentBook && (
                       <Link
                         href={`/book/${currentBook.slug}`}
@@ -572,23 +797,53 @@ export function NightRadioProvider({
                       </Link>
                     )}
                   </div>
-                  <p className="font-serifBn text-sm sm:text-[15px] leading-relaxed text-[#F2EAE0]">
-                    {activeSegment.text}
+                  <p
+                    className={`font-serifBn text-sm sm:text-[15px] leading-relaxed ${
+                      activeSegment.isDialogue
+                        ? "text-[#FAF3E8] italic pl-3 border-l-2 border-[#CF6D4F]/70"
+                        : "text-[#EDE5DA]"
+                    }`}
+                  >
+                    {activeSegment.isDialogue
+                      ? `“${activeSegment.text}”`
+                      : activeSegment.text}
                   </p>
                 </div>
               )}
 
-              {/* Voice, Ambient Mixer, Speed & Sleep Timer Controls */}
+              {/* Story Cast Lineup */}
+              {cast.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[#A89B8B] shrink-0">
+                    <Users className="w-3.5 h-3.5 text-[#CF6D4F]" />
+                    কণ্ঠশিল্পী{aiDirected ? " (AI কাস্ট)" : ""}:
+                  </span>
+                  {cast.map((m, idx) => (
+                    <span
+                      key={`${m.role}-${m.label}-${idx}`}
+                      className={`shrink-0 px-2 py-0.5 rounded-[2px] border text-[10px] ${speakerBadgeClasses(
+                        m.role
+                      )}`}
+                    >
+                      {m.label} — {m.voiceName}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Narrator Voice, Scene-Aware Ambient Soundscape, Speed & Sleep */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 <div className="space-y-1.5">
-                  <p className="text-[11px] text-[#A89B8B]">কথকের কণ্ঠস্বর</p>
+                  <p className="text-[11px] text-[#A89B8B]">
+                    মূল কথকের কণ্ঠ (চরিত্রগুলো অটো আলাদা কণ্ঠে বলবে)
+                  </p>
                   <div className="flex flex-wrap gap-1.5">
                     {RADIO_VOICES.map((v) => (
                       <button
                         key={v.id}
-                        onClick={() => handleVoiceChange(v.id)}
+                        onClick={() => handleNarratorChange(v.id)}
                         className={`px-2.5 py-1.5 border rounded-[2px] text-left transition-colors ${
-                          voice === v.id
+                          narratorVoice === v.id
                             ? "border-[#CF6D4F] bg-[#CF6D4F]/15 text-[#F6EFE6]"
                             : "border-[#322A22] text-[#B5A897] hover:border-[#6A5C4D]"
                         }`}
@@ -603,7 +858,7 @@ export function NightRadioProvider({
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] text-[#A89B8B] inline-flex items-center gap-1 mr-1">
-                      {ambient === "off" ? (
+                      {ambientChoice === "off" ? (
                         <VolumeX className="w-3.5 h-3.5" />
                       ) : (
                         <Volume2 className="w-3.5 h-3.5 text-[#CF6D4F]" />
@@ -614,8 +869,8 @@ export function NightRadioProvider({
                       <button
                         key={opt.id}
                         onClick={() => handleAmbientChange(opt.id)}
-                        className={`px-2.5 py-1 border rounded-[2px] transition-colors ${
-                          ambient === opt.id
+                        className={`px-2 py-1 border rounded-[2px] text-[11px] transition-colors ${
+                          ambientChoice === opt.id
                             ? "border-[#CF6D4F] text-[#F6EFE6] bg-[#CF6D4F]/15"
                             : "border-[#322A22] text-[#B5A897]"
                         }`}
@@ -662,7 +917,8 @@ export function NightRadioProvider({
                       ))}
                       {sleepRemainingSec !== null && (
                         <span className="text-[11px] text-[#CF6D4F] ml-1">
-                          ({toBanglaNumber(Math.ceil(sleepRemainingSec / 60))} মি.)
+                          ({toBanglaNumber(Math.ceil(sleepRemainingSec / 60))}{" "}
+                          মি.)
                         </span>
                       )}
                     </div>
@@ -705,7 +961,7 @@ export function NightRadioProvider({
             </div>
           )}
 
-          {/* Compact Persistent Player Bar */}
+          {/* Compact Persistent Mini-Bar */}
           <div className="max-w-5xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <div className="w-9 h-12 shrink-0 bg-[#251E18] border border-[#3E3328] overflow-hidden flex items-center justify-center">
@@ -747,13 +1003,13 @@ export function NightRadioProvider({
                   {errorMsg
                     ? errorMsg
                     : isLoading
-                    ? "কথকের কণ্ঠ তৈরি হচ্ছে..."
-                    : currentBook
-                    ? `${
-                        RADIO_VOICES.find((v) => v.id === voice)?.name || "রাফসান"
-                      } · অংশ ${toBanglaNumber(segIndex + 1)}/${toBanglaNumber(
+                    ? "অডিও ড্রামার কণ্ঠ তৈরি হচ্ছে..."
+                    : currentBook && activeSegment
+                    ? `${activeSegment.speakerLabel} (${
+                        ALL_CAST_VOICES[activeSegment.voice]?.name || "কথক"
+                      }) · ${toBanglaNumber(segIndex + 1)}/${toBanglaNumber(
                         Math.max(1, segments.length)
-                      )} · ${SOUND_OPTIONS.find((s) => s.id === ambient)?.label}`
+                      )} · ${displayedSoundLabel}`
                     : "পছন্দের স্টেশন বেছে গল্প শুনুন"}
                 </p>
               </button>

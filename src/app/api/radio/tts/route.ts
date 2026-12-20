@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseClient } from "@/lib/supabase";
 import {
   getRecommendedVoice,
+  NarratorVoiceId,
   splitStoryIntoRadioSegments,
+  VALID_NARRATOR_VOICES,
   VALID_RADIO_VOICES,
 } from "@/lib/radio";
 
@@ -30,9 +32,15 @@ function getServerGeminiKeys(): string[] {
 /**
  * Wraps raw PCM L16 audio in a minimal RIFF/WAV header if a fallback model ever returns PCM instead of WAV.
  */
-function ensureWavBuffer(rawBuf: Buffer, mimeType: string): { buffer: Buffer; contentType: string } {
+function ensureWavBuffer(
+  rawBuf: Buffer,
+  mimeType: string
+): { buffer: Buffer; contentType: string } {
   const lower = (mimeType || "").toLowerCase();
-  if (lower.includes("wav") || (rawBuf.length >= 4 && rawBuf.subarray(0, 4).toString("ascii") === "RIFF")) {
+  if (
+    lower.includes("wav") ||
+    (rawBuf.length >= 4 && rawBuf.subarray(0, 4).toString("ascii") === "RIFF")
+  ) {
     return { buffer: rawBuf, contentType: "audio/wav" };
   }
   const rateMatch = lower.match(/rate=(\d+)/);
@@ -63,6 +71,9 @@ export async function GET(req: NextRequest) {
     const slug = (req.nextUrl.searchParams.get("slug") || "").trim();
     const segIdx = Number(req.nextUrl.searchParams.get("seg") ?? "0");
     const requestedVoice = (req.nextUrl.searchParams.get("voice") || "").trim();
+    const requestedNarrator = (
+      req.nextUrl.searchParams.get("narrator") || ""
+    ).trim();
 
     if (!slug || !Number.isInteger(segIdx) || segIdx < 0) {
       return NextResponse.json(
@@ -96,10 +107,18 @@ export async function GET(req: NextRequest) {
     }
 
     const isSeries = Boolean(book.is_series) || book.category === "series";
+    const narratorVoice: NarratorVoiceId = VALID_NARRATOR_VOICES.has(
+      requestedNarrator
+    )
+      ? (requestedNarrator as NarratorVoiceId)
+      : getRecommendedVoice(book.category);
+
     const segments = splitStoryIntoRadioSegments(
       book.content,
       book.title || "",
-      isSeries
+      isSeries,
+      book.category || "",
+      narratorVoice
     );
     const segment = segments[segIdx];
     if (!segment) {
@@ -109,11 +128,18 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // Use the exact character-casted voice when supplied & valid; otherwise fall back to segment's casted voice!
     const voiceName = VALID_RADIO_VOICES.has(requestedVoice)
       ? requestedVoice
-      : getRecommendedVoice(book.category);
+      : segment.voice || narratorVoice;
 
-    // Round-robin key selection by segment index so load spreads evenly across all 3 working Gemini keys!
+    // Subtle vocal pacing: add tiny ellipsis breathing room on eerie ghost lines
+    const speechText =
+      segment.speakerRole === "ghost" && !segment.text.includes("...")
+        ? `${segment.text.replace(/[।]/g, "... ")}`.trim()
+        : segment.text;
+
+    // Spread load evenly across all 3 working Gemini keys by segment index
     const startOffset = segIdx % keys.length;
     const rotatedKeys = [
       ...keys.slice(startOffset),
@@ -134,7 +160,7 @@ export async function GET(req: NextRequest) {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                contents: [{ parts: [{ text: segment.text }] }],
+                contents: [{ parts: [{ text: speechText }] }],
                 generationConfig: {
                   responseModalities: ["AUDIO"],
                   speechConfig: {
@@ -178,6 +204,7 @@ export async function GET(req: NextRequest) {
                 "public, max-age=604800, s-maxage=604800, stale-while-revalidate=2592000",
               "X-Zubro-Voice": voiceName,
               "X-Zubro-Model": model,
+              "X-Zubro-Role": segment.speakerRole,
             },
           });
         } catch (err) {

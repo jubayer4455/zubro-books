@@ -34,9 +34,17 @@ const SOUND_LABELS: Record<SoundMode, string> = {
   rain: "বৃষ্টি",
   night: "নিঝুম রাত",
   river: "নদী",
+  rain_storm: "বৃষ্টি ও বজ্রপাত",
+  horror_eerie: "ভুতুড়ে",
+  river_boat: "নদীর ঢেউ",
+  train_station: "দূরের ট্রেন",
+  forest_night: "নিঝুম বন",
+  city_night: "রাতের শহর",
+  warm_memory: "স্মৃতি",
+  night_quiet: "নিস্তব্ধ রাত",
 };
 
-const SOUND_CYCLE: SoundMode[] = ["off", "rain", "night", "river"];
+const SOUND_CYCLE: SoundMode[] = ["off", "rain", "night", "river", "horror_eerie", "train_station"];
 
 const PAPER_STYLES: Record<
   ReaderPaper,
