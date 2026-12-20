@@ -112,7 +112,8 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const memKey = `${slug}::${requestedNarrator || "auto"}::${requestedVoice || "auto"}::${segIdx}`;
+    const version = (req.nextUrl.searchParams.get("v") || "3").trim();
+    const memKey = `${version}::${slug}::${requestedNarrator || "auto"}::${requestedVoice || "auto"}::${segIdx}`;
     const memHit = wavMemoryCache.get(memKey);
     if (memHit) {
       return wavResponse(
@@ -174,9 +175,10 @@ export async function GET(req: NextRequest) {
       ? requestedVoice
       : segment.voice || narratorVoice;
 
-    // Gentle breath cadence on eerie whisper turns
     const speechText =
-      segment.speakerRole === "ghost" && !segment.text.includes("...")
+      (segment.speakerRole === "ghost" ||
+        segment.speakerRole === "female_ghost") &&
+      !segment.text.includes("...")
         ? segment.text.replace(/।/g, "... ").trim()
         : segment.text;
 

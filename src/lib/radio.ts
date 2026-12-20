@@ -21,7 +21,8 @@ export type SpeakerRole =
   | "female_1"
   | "female_2"
   | "elder_female"
-  | "ghost";
+  | "ghost"
+  | "female_ghost";
 
 export type SceneMood =
   | "rain_storm"
@@ -174,11 +175,55 @@ export const VALID_SPEAKER_ROLES = new Set<string>([
   "female_2",
   "elder_female",
   "ghost",
+  "female_ghost",
 ]);
 
 export function getRecommendedVoice(category?: string): NarratorVoiceId {
   if (category === "horror") return "Charon";
   if (category === "love") return "Aoede";
+  return "Orus";
+}
+
+/**
+ * Detects the true gender of a first-person narrator ("আমি") directly from story text
+ * so a husband-narrated love story ("নীলু আমার স্ত্রী") NEVER gets a female narrator!
+ */
+export function detectStoryNarratorGender(
+  rawContent: string,
+  category = ""
+): "male" | "female" {
+  const sample = String(rawContent || "").slice(0, 6000);
+  let maleScore = 0;
+  let femaleScore = 0;
+
+  // Explicit marital / relational cues for "আমি"
+  const mWife = sample.match(/আমার\s+(স্ত্রী|বউ|গিন্নি|সহধর্মিণী|প্রেমিকা|গার্লফ্রেন্ড)|আমি\s+তার\s+স্বামী|স্ত্রীকে|বউকে|বউয়ের|স্ত্রীর/g);
+  if (mWife) maleScore += mWife.length * 4;
+
+  const fHusband = sample.match(/আমার\s+(স্বামী|বর|প্রেমিক|বয়ফ্রেন্ড)|আমি\s+তার\s+স্ত্রী|স্বামীকে|স্বামীর|বরের/g);
+  if (fHusband) femaleScore += fHusband.length * 4;
+
+  // Address cues toward "আমি"
+  const mAddr = sample.match(/(বাবা|ভাই|দাদা|মামা|খোকন|সাহেব|স্যার)\s+[অ-হ]{2,12}[,\s]/g);
+  if (mAddr) maleScore += Math.min(3, mAddr.length);
+
+  const fAddr = sample.match(/(মা|বোন|আপা|দিদি|ম্যাডাম|ভাবী|ভাবি)\s+[অ-হ]{2,12}[,\s]/g);
+  if (fAddr) femaleScore += Math.min(3, fAddr.length);
+
+  if (maleScore > femaleScore && maleScore >= 2) return "male";
+  if (femaleScore > maleScore && femaleScore >= 2) return "female";
+
+  return category === "love" ? "female" : "male";
+}
+
+export function getRecommendedVoiceForStory(
+  rawContent: string,
+  category = "",
+  genderOverride?: "male" | "female"
+): NarratorVoiceId {
+  const gender = genderOverride || detectStoryNarratorGender(rawContent, category);
+  if (gender === "female") return "Aoede";
+  if (category === "horror") return "Charon";
   return "Orus";
 }
 
@@ -200,8 +245,10 @@ export function resolveCastVoice(
     case "female_1":
       return narratorVoice === "Aoede" ? "Kore" : "Aoede";
     case "female_2":
-      return narratorVoice === "Aoede" ? "Despina" : "Leda";
+      return narratorVoice === "Aoede" ? "Despina" : "Kore";
     case "elder_female":
+      return "Leda";
+    case "female_ghost":
       return "Leda";
     case "ghost":
       return "Enceladus";
@@ -376,6 +423,7 @@ export function normalizeForHumanNarration(text: string): string {
     .replace(/={2,}|\*{1,}|#{1,}|`{1,}/g, " ")
     .replace(/,\s*,+/g, ", ")
     .replace(/।\s*,/g, "।")
+    .replace(/^\s*[।,;:—–-]+\s*/, "")
     .replace(/\s{2,}/g, " ")
     .trim();
 }

@@ -86,6 +86,7 @@ function speakerBadgeClasses(role: SpeakerRole): string {
     case "female_1":
     case "female_2":
     case "elder_female":
+    case "female_ghost":
       return "text-[#EBA6BD] border-[#663649] bg-[#2A161E]";
     case "ghost":
       return "text-[#E68A82] border-[#69302B] bg-[#291312]";
@@ -182,7 +183,12 @@ export function NightRadioProvider({
   const bookScriptCacheRef = useRef<
     Map<
       string,
-      { segments: RadioSegment[]; cast: RadioCastMember[]; aiDirected: boolean }
+      {
+        segments: RadioSegment[];
+        cast: RadioCastMember[];
+        aiDirected: boolean;
+        recommendedVoice: NarratorVoiceId;
+      }
     >
   >(new Map());
   const playReqIdRef = useRef(0);
@@ -195,7 +201,7 @@ export function NightRadioProvider({
     idx: number,
     speakerVoice: RadioVoiceId,
     narrVoice: NarratorVoiceId
-  ) => `v2::${slug}::${narrVoice}::${speakerVoice}::${idx}`;
+  ) => `v3::${slug}::${narrVoice}::${speakerVoice}::${idx}`;
 
   const fetchAudioBlobUrl = useCallback(
     async (
@@ -220,7 +226,7 @@ export function NightRadioProvider({
         } else {
           // 2. Otherwise fetch immutable 1-year Edge CDN cached WAV
           const res = await fetch(
-            `/api/radio/tts?v=2&slug=${encodeURIComponent(
+            `/api/radio/tts?v=3&slug=${encodeURIComponent(
               slug
             )}&seg=${idx}&voice=${encodeURIComponent(
               speakerVoice
@@ -256,15 +262,17 @@ export function NightRadioProvider({
   );
 
   const fetchBookScript = useCallback(
-    async (slug: string, narrVoice: NarratorVoiceId) => {
-      const cacheKey = `${slug}::${narrVoice}`;
+    async (slug: string, narrVoice: NarratorVoiceId | "auto") => {
+      const cacheKey = `v3::${slug}::${narrVoice}`;
       const cached = bookScriptCacheRef.current.get(cacheKey);
       if (cached) return cached;
 
+      const qs =
+        narrVoice === "auto"
+          ? "v=3"
+          : `v=3&narrator=${encodeURIComponent(narrVoice)}`;
       const res = await fetch(
-        `/api/radio/book/${encodeURIComponent(
-          slug
-        )}?narrator=${encodeURIComponent(narrVoice)}`
+        `/api/radio/book/${encodeURIComponent(slug)}?${qs}`
       );
       if (!res.ok) throw new Error("গল্পের অডিও স্ক্রিপ্ট লোড করা যায়নি।");
       const data = await res.json();
@@ -272,6 +280,8 @@ export function NightRadioProvider({
         segments: (data.segments || []) as RadioSegment[],
         cast: (data.cast || []) as RadioCastMember[],
         aiDirected: Boolean(data.aiDirected),
+        recommendedVoice: (data.book?.recommendedVoice ||
+          "Orus") as NarratorVoiceId,
       };
       bookScriptCacheRef.current.set(cacheKey, payload);
       return payload;
@@ -445,7 +455,16 @@ export function NightRadioProvider({
 
       setIsLoading(true);
       try {
-        const script = await fetchBookScript(book.slug, chosenNarrator);
+        // When autoVoice is ON, let the AI Director choose TRUE protagonist gender!
+        const script = await fetchBookScript(
+          book.slug,
+          autoVoice ? "auto" : narratorVoice
+        );
+        const trueNarrator = autoVoice
+          ? script.recommendedVoice
+          : narratorVoice;
+        if (autoVoice) setNarratorVoice(trueNarrator);
+
         setSegments(script.segments);
         setCast(script.cast);
         setAiDirected(script.aiDirected);
@@ -455,7 +474,7 @@ export function NightRadioProvider({
           setErrorMsg("এই গল্পটির পাঠ্য পাওয়া যায়নি।");
           return;
         }
-        await startPlaybackAt(book, script.segments, startSeg, chosenNarrator);
+        await startPlaybackAt(book, script.segments, startSeg, trueNarrator);
       } catch {
         setIsLoading(false);
         setErrorMsg("গল্পটি রেডিওতে লোড করা যায়নি।");
@@ -498,7 +517,14 @@ export function NightRadioProvider({
       setCurrentBook(book);
       setIsLoading(true);
       try {
-        const script = await fetchBookScript(book.slug, chosenNarrator);
+        const script = await fetchBookScript(
+          book.slug,
+          autoVoice ? "auto" : chosenNarrator
+        );
+        const trueNarrator = autoVoice
+          ? script.recommendedVoice
+          : chosenNarrator;
+        if (autoVoice) setNarratorVoice(trueNarrator);
         setSegments(script.segments);
         setCast(script.cast);
         setAiDirected(script.aiDirected);
@@ -511,7 +537,7 @@ export function NightRadioProvider({
           book,
           script.segments,
           hit ? hit.index : 0,
-          chosenNarrator
+          trueNarrator
         );
       } catch {
         setIsLoading(false);

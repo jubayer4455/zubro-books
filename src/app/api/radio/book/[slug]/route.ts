@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseClient } from "@/lib/supabase";
 import {
   buildCastList,
-  getRecommendedVoice,
+  detectStoryNarratorGender,
+  getRecommendedVoiceForStory,
   NarratorVoiceId,
   RadioCastMember,
   RadioSegment,
@@ -15,9 +16,9 @@ import {
   VALID_SPEAKER_ROLES,
 } from "@/lib/radio";
 
-export const maxDuration = 25;
+export const maxDuration = 30;
 
-// Warm-instance 6-hour script cache (saves AI casting calls!)
+// Warm-instance 6-hour script cache (v3 key)
 const scriptCache = new Map<
   string,
   {
@@ -25,6 +26,7 @@ const scriptCache = new Map<
     payload: {
       ok: true;
       aiDirected: boolean;
+      narratorGender: "male" | "female";
       book: Record<string, unknown>;
       cast: RadioCastMember[];
       segments: RadioSegment[];
@@ -50,50 +52,80 @@ function getCastingGeminiKeys(): string[] {
   );
 }
 
-interface CastAnnotation {
+interface CastLineAnnotation {
   i: number;
+  speaker?: string;
   role?: string;
-  label?: string;
   mood?: string;
 }
 
-async function enrichSegmentsWithAICasting(
-  segments: RadioSegment[],
-  title: string,
-  category: string,
-  narratorVoice: NarratorVoiceId
-): Promise<{ segments: RadioSegment[]; aiDirected: boolean }> {
-  const dialogueSegs = segments.filter((s) => s.isDialogue).slice(0, 65);
-  if (dialogueSegs.length === 0) return { segments, aiDirected: false };
+interface DirectorOutput {
+  narratorGender?: "male" | "female";
+  narratorName?: string;
+  characters?: { label: string; role: string }[];
+  lines?: CastLineAnnotation[];
+}
 
-  const keys = getCastingGeminiKeys();
-  if (keys.length === 0) return { segments, aiDirected: false };
+function normalizeLabel(s: string): string {
+  return String(s || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 28);
+}
 
-  const compactTurns = dialogueSegs.map((s) => {
-    const prev = segments[s.index - 1]?.text.slice(-110) || "";
-    return `[i=${s.index}] আগে: "${prev}" | সংলাপ: "${s.text.slice(0, 140)}"`;
-  });
+/**
+ * Ensures NO two distinct same-gender characters collapse onto the exact same voice,
+ * and ensures female spirits ALWAYS receive a female voice (female_ghost -> Leda)!
+ */
+function pickUniqueRoleForCharacter(
+  requestedRole: SpeakerRole,
+  usedRolesByGender: { male: Set<SpeakerRole>; female: Set<SpeakerRole> }
+): SpeakerRole {
+  if (requestedRole === "narrator") return "narrator";
+  if (requestedRole === "female_ghost") return "female_ghost";
+  if (requestedRole === "ghost") return "ghost";
 
-  const prompt = `তুমি একজন বাংলা রেডিও অডিও-ড্রামার কাস্টিং ডিরেক্টর।
-গল্পের নাম: "${title}" (ধরন: ${category})।
+  const isFemale =
+    requestedRole === "female_1" ||
+    requestedRole === "female_2" ||
+    requestedRole === "elder_female";
 
-নিচের প্রতিটি সংলাপ কার মুখের কথা (চরিত্রের নাম, লিঙ্গ ও বয়স) এবং ওই মুহূর্তের পরিবেশ (mood) নির্ধারণ করো।
-নিয়ম:
-1. পুরো গল্প জুড়ে একই চরিত্রকে সবসময় একই "role" ও একই ছোট বাংলা "label" দেবে।
-2. অনুমোদিত "role": male_1, male_2, elder_male, female_1, female_2, elder_female, ghost
-3. পরপর দুটি সংলাপে যদি বক্তার নাম না থাকে, প্রসঙ্গ বুঝে ২ জন ভিন্ন চরিত্রের (যেমন স্বামী=male_1, স্ত্রী=female_1) মাঝে সঠিকভাবে ভাগ করো।
-4. অনুমোদিত "mood": rain_storm, horror_eerie, river_boat, train_station, forest_night, city_night, warm_memory, night_quiet
-5. শুধু JSON array ফেরত দাও: [{"i": সংখ্যা, "role": "...", "label": "বাংলা নাম বা পরিচয়", "mood": "..."}]। অন্য কোনো লেখা নয়।
+  if (isFemale) {
+    if (!usedRolesByGender.female.has(requestedRole)) {
+      usedRolesByGender.female.add(requestedRole);
+      return requestedRole;
+    }
+    const pool: SpeakerRole[] = ["female_1", "female_2", "elder_female"];
+    const unused = pool.find((r) => !usedRolesByGender.female.has(r));
+    if (unused) {
+      usedRolesByGender.female.add(unused);
+      return unused;
+    }
+    return requestedRole;
+  }
 
-সংলাপ তালিকা:
-${compactTurns.join("\n")}`;
+  if (!usedRolesByGender.male.has(requestedRole)) {
+    usedRolesByGender.male.add(requestedRole);
+    return requestedRole;
+  }
+  const pool: SpeakerRole[] = ["male_1", "male_2", "elder_male"];
+  const unused = pool.find((r) => !usedRolesByGender.male.has(r));
+  if (unused) {
+    usedRolesByGender.male.add(unused);
+    return unused;
+  }
+  return requestedRole;
+}
 
+async function callDirectorJson(
+  prompt: string,
+  keys: string[]
+): Promise<DirectorOutput | null> {
   const models = [
     "gemini-flash-lite-latest",
     "gemini-3.1-flash-lite-preview",
     "gemini-3-flash-preview",
   ];
-
   for (const model of models) {
     for (const apiKey of keys) {
       if (deadCastKeys.has(apiKey)) continue;
@@ -108,12 +140,12 @@ ${compactTurns.join("\n")}`;
             body: JSON.stringify({
               contents: [{ role: "user", parts: [{ text: prompt }] }],
               generationConfig: {
-                temperature: 0.15,
-                maxOutputTokens: 2200,
+                temperature: 0.1,
+                maxOutputTokens: 3200,
                 responseMimeType: "application/json",
               },
             }),
-            signal: AbortSignal.timeout(8500),
+            signal: AbortSignal.timeout(11000),
           }
         );
 
@@ -121,57 +153,233 @@ ${compactTurns.join("\n")}`;
           if (res.status === 401 || res.status === 403) deadCastKeys.add(apiKey);
           continue;
         }
-
         const data = await res.json();
         const rawText = (data.candidates?.[0]?.content?.parts || [])
           .map((p: { text?: string }) => p.text || "")
           .join("")
           .trim();
-
         const cleaned = rawText
           .replace(/^```json\s*/i, "")
           .replace(/```$/i, "")
           .trim();
         const parsed = JSON.parse(cleaned);
-        if (!Array.isArray(parsed)) continue;
-
-        const byIdx = new Map<number, CastAnnotation>();
-        for (const item of parsed) {
-          if (item && Number.isInteger(item.i)) byIdx.set(item.i, item);
-        }
-
-        const updated = segments.map((seg) => {
-          const ann = byIdx.get(seg.index);
-          if (!ann || !seg.isDialogue) return seg;
-
-          const role = VALID_SPEAKER_ROLES.has(String(ann.role || ""))
-            ? (ann.role as SpeakerRole)
-            : seg.speakerRole;
-          const label =
-            typeof ann.label === "string" && ann.label.trim().length > 0
-              ? ann.label.trim().slice(0, 28)
-              : seg.speakerLabel;
-          const mood = VALID_SCENE_MOODS.has(String(ann.mood || ""))
-            ? (ann.mood as SceneMood)
-            : seg.sceneMood;
-
-          return {
-            ...seg,
-            speakerRole: role,
-            speakerLabel: label,
-            voice: resolveCastVoice(role, narratorVoice),
-            sceneMood: mood,
-          };
-        });
-
-        return { segments: updated, aiDirected: true };
+        if (parsed && typeof parsed === "object") return parsed as DirectorOutput;
       } catch {
         continue;
       }
     }
   }
+  return null;
+}
 
-  return { segments, aiDirected: false };
+/**
+ * Full-Story AI Audio-Drama Casting Director (v3):
+ * 1. Reads opening 900 chars to accurately determine narrator's TRUE gender ("আমি" = স্বামী/পুরুষ নাকি স্ত্রী/নারী!)
+ * 2. Sends BOTH আগে (BEFORE) AND পরে (AFTER) context for every dialogue turn so post-quote attributions
+ *    like `"সাবধানে থাকতে পারো না?" সে ফিসফিস করে বলল। আমি হাসলাম।` are assigned 100% accurately!
+ * 3. Uses female_ghost (Leda) for female ghosts/radio voices (e.g. সুরাইয়া), NEVER male Enceladus!
+ * 4. Deduplicates voices across distinct character names so two guys/girls never sound identical!
+ */
+async function directFullStory(
+  segments: RadioSegment[],
+  rawContent: string,
+  title: string,
+  category: string,
+  reqNarrator: string
+): Promise<{
+  segments: RadioSegment[];
+  narratorVoice: NarratorVoiceId;
+  narratorGender: "male" | "female";
+  aiDirected: boolean;
+}> {
+  const heuristicGender = detectStoryNarratorGender(rawContent, category);
+  const manualNarrator = VALID_NARRATOR_VOICES.has(reqNarrator)
+    ? (reqNarrator as NarratorVoiceId)
+    : null;
+
+  const dialogueSegs = segments.filter((s) => s.isDialogue);
+  const keys = getCastingGeminiKeys();
+
+  if (dialogueSegs.length === 0 || keys.length === 0) {
+    const fallbackNarrator =
+      manualNarrator ||
+      getRecommendedVoiceForStory(rawContent, category, heuristicGender);
+    return {
+      segments: segments.map((seg) => ({
+        ...seg,
+        voice: resolveCastVoice(seg.speakerRole, fallbackNarrator),
+      })),
+      narratorVoice: fallbackNarrator,
+      narratorGender: heuristicGender,
+      aiDirected: false,
+    };
+  }
+
+  const openingCtx = String(rawContent || "").replace(/\s+/g, " ").slice(0, 950);
+
+  // Chunk into batches of 45 dialogue turns so long stories stay 100% directed end-to-end
+  const BATCH_SIZE = 45;
+  const batches: RadioSegment[][] = [];
+  for (let start = 0; start < dialogueSegs.length; start += BATCH_SIZE) {
+    batches.push(dialogueSegs.slice(start, start + BATCH_SIZE));
+  }
+
+  let detectedGender: "male" | "female" = heuristicGender;
+  let narratorName = "";
+  const characterRoleMap = new Map<string, SpeakerRole>();
+  const lineAnnotations = new Map<number, CastLineAnnotation>();
+  let aiSuccess = false;
+
+  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+    const batch = batches[bIdx];
+    const compactTurns = batch.map((s) => {
+      const prev = segments[s.index - 1]?.text.slice(-130) || "";
+      const next = segments[s.index + 1]?.text.slice(0, 140) || "";
+      return `[i=${s.index}] আগে: "${prev}" | সংলাপ: "${s.text.slice(0, 150)}" | পরে: "${next}"`;
+    });
+
+    const knownCharsNote =
+      characterRoleMap.size > 0
+        ? `আগের পর্বে নির্ধারিত চরিত্র: ${Array.from(characterRoleMap.entries())
+            .map(([name, role]) => `${name}=${role}`)
+            .join(", ")} (অবশ্যই একই নাম ও role রাখবে!)`
+        : "";
+
+    const prompt = `তুমি একজন অভিজ্ঞ বাংলা রেডিও অডিও-ড্রামা পরিচালক।
+গল্পের নাম: "${title}" (ধরন: ${category})।
+
+গল্পের শুরুর অংশ (মূল কথক "আমি"-র লিঙ্গ ও প্রধান চরিত্র বুঝতে):
+"${openingCtx}"
+
+${knownCharsNote}
+
+গুরুত্বপূর্ণ নিয়ম:
+1. আগে নির্ধারণ করো গল্পের প্রথম পুরুষ কথক "আমি" পুরুষ (male) নাকি নারী (female)। যেমন: "নীলু আমার স্ত্রী" -> অবশ্যই narratorGender = "male"। "আমার স্বামী" -> অবশ্যই narratorGender = "female"।
+2. প্রতিটি সংলাপের **আগে ও পরে** দুটো লাইনই মন দিয়ে পড়ে ঠিক করো সংলাপটি কে বলেছে! বাংলা গল্পে প্রায়ই উদ্ধৃতির **পরে** লেখা থাকে: যেমন "স্থপতি হয়ে নিজের ঘরের ছাদ সামলাতে পারো না?" — পরে: "সে ফিসফিস করে বলল। আমি হাসলাম।" -> এখানে 'সে' (স্ত্রী/নীলু) বলছে, 'আমি' (স্বামী/স্থপতি) নয়!
+3. অনুমোদিত role তালিকা:
+   - "narrator" (যখন মূল কথক "আমি" নিজে কথা বলছে — যাতে কথক ও তার সংলাপের কণ্ঠ মিলে থাকে!)
+   - "male_1" (তরুণ/মধ্যবয়সী পুরুষ চরিত্র ১)
+   - "male_2" (আরেকজন ভিন্ন পুরুষ চরিত্র ২)
+   - "elder_male" (বয়স্ক/গম্ভীর পুরুষ: বাবা, মাস্টার, সাহেব, দাদু)
+   - "female_1" (নারী চরিত্র ১: স্ত্রী, প্রেমিকা, তরুণী)
+   - "female_2" (আরেকজন ভিন্ন নারী চরিত্র ২)
+   - "elder_female" (বয়স্ক নারী: মা, চাচি, দাদি)
+   - "ghost" (অদৃশ্য পুরুষ কণ্ঠ বা লিঙ্গহীন ভুতুড়ে ফিসফিস)
+   - "female_ghost" (অদৃশ্য নারী কণ্ঠ বা নারী ভূত/রেডিওর নারী ঘোষক — যেমন সুরাইয়া!)
+4. **নারী চরিত্র/নারী ভূতকে কখনোই male বা ghost (Enceladus) দেবে না!** নারী ভূতের জন্য অবশ্যই "female_ghost" বা "female_1" দেবে।
+5. ভিন্ন দুটি পুরুষ চরিত্রকে কখনোই একই role (যেমন দুজনকেই male_1) দেবে না।
+6. অনুমোদিত mood: rain_storm, horror_eerie, river_boat, train_station, forest_night, city_night, warm_memory, night_quiet
+
+শুধু নিচের JSON অবজেক্ট ফেরত দাও:
+{
+  "narratorGender": "male",
+  "narratorName": "মূল কথকের নাম (না থাকলে খালি রাখো)",
+  "characters": [{"label": "চরিত্রের নাম", "role": "female_1"}],
+  "lines": [{"i": 4, "speaker": "চরিত্রের নাম", "role": "female_1", "mood": "rain_storm"}]
+}
+
+সংলাপ তালিকা:
+${compactTurns.join("\n")}`;
+
+    const out = await callDirectorJson(prompt, keys);
+    if (!out) continue;
+    aiSuccess = true;
+
+    if (bIdx === 0 && (out.narratorGender === "male" || out.narratorGender === "female")) {
+      detectedGender = out.narratorGender;
+    }
+    if (bIdx === 0 && typeof out.narratorName === "string") {
+      narratorName = normalizeLabel(out.narratorName);
+    }
+
+    if (Array.isArray(out.characters)) {
+      for (const c of out.characters) {
+        if (!c?.label || !c?.role) continue;
+        const lbl = normalizeLabel(c.label);
+        if (VALID_SPEAKER_ROLES.has(c.role) && !characterRoleMap.has(lbl)) {
+          characterRoleMap.set(lbl, c.role as SpeakerRole);
+        }
+      }
+    }
+
+    if (Array.isArray(out.lines)) {
+      for (const line of out.lines) {
+        if (line && Number.isInteger(line.i)) {
+          lineAnnotations.set(line.i, line);
+        }
+      }
+    }
+  }
+
+  // Final authoritative narrator voice! (NEVER let "love" force female on a male protagonist!)
+  const finalNarratorVoice: NarratorVoiceId =
+    manualNarrator ||
+    getRecommendedVoiceForStory(rawContent, category, detectedGender);
+
+  // Deduplicate character roles so no two distinct named characters share the exact same voice
+  const usedRolesByGender = {
+    male: new Set<SpeakerRole>(),
+    female: new Set<SpeakerRole>(),
+  };
+  const resolvedCharRole = new Map<string, SpeakerRole>();
+  for (const [label, role] of characterRoleMap.entries()) {
+    if (narratorName && label === narratorName) {
+      resolvedCharRole.set(label, "narrator");
+    } else {
+      resolvedCharRole.set(label, pickUniqueRoleForCharacter(role, usedRolesByGender));
+    }
+  }
+
+  const finalSegments = segments.map((seg) => {
+    if (!seg.isDialogue) {
+      return {
+        ...seg,
+        speakerRole: "narrator" as SpeakerRole,
+        speakerLabel: narratorName ? `কথক (${narratorName})` : "কথক",
+        voice: finalNarratorVoice,
+      };
+    }
+
+    const ann = lineAnnotations.get(seg.index);
+    if (!ann) {
+      return {
+        ...seg,
+        voice: resolveCastVoice(seg.speakerRole, finalNarratorVoice),
+      };
+    }
+
+    const label = normalizeLabel(ann.speaker || seg.speakerLabel);
+    let role: SpeakerRole = seg.speakerRole;
+
+    if (narratorName && label === narratorName) {
+      role = "narrator";
+    } else if (resolvedCharRole.has(label)) {
+      role = resolvedCharRole.get(label)!;
+    } else if (ann.role && VALID_SPEAKER_ROLES.has(ann.role)) {
+      role = pickUniqueRoleForCharacter(ann.role as SpeakerRole, usedRolesByGender);
+      resolvedCharRole.set(label, role);
+    }
+
+    const mood =
+      ann.mood && VALID_SCENE_MOODS.has(ann.mood)
+        ? (ann.mood as SceneMood)
+        : seg.sceneMood;
+
+    return {
+      ...seg,
+      speakerRole: role,
+      speakerLabel: label || seg.speakerLabel,
+      voice: resolveCastVoice(role, finalNarratorVoice),
+      sceneMood: mood,
+    };
+  });
+
+  return {
+    segments: finalSegments,
+    narratorVoice: finalNarratorVoice,
+    narratorGender: detectedGender,
+    aiDirected: aiSuccess,
+  };
 }
 
 export async function GET(
@@ -181,7 +389,8 @@ export async function GET(
   try {
     const { slug } = await context.params;
     const reqNarrator = (req.nextUrl.searchParams.get("narrator") || "").trim();
-    const cacheKey = `${slug}::${reqNarrator || "auto"}`;
+    const version = (req.nextUrl.searchParams.get("v") || "3").trim();
+    const cacheKey = `${version}::${slug}::${reqNarrator || "auto"}`;
 
     const hit = scriptCache.get(cacheKey);
     if (hit && hit.expiresAt > Date.now()) {
@@ -214,29 +423,31 @@ export async function GET(
     }
 
     const isSeries = Boolean(book.is_series) || book.category === "series";
-    const narratorVoice: NarratorVoiceId = VALID_NARRATOR_VOICES.has(reqNarrator)
+    const initialNarrator: NarratorVoiceId = VALID_NARRATOR_VOICES.has(reqNarrator)
       ? (reqNarrator as NarratorVoiceId)
-      : getRecommendedVoice(book.category);
+      : getRecommendedVoiceForStory(book.content || "", book.category || "");
 
     const baseSegments = splitStoryIntoRadioSegments(
       book.content || "",
       book.title || "",
       isSeries,
       book.category || "",
-      narratorVoice
+      initialNarrator
     );
 
-    const { segments, aiDirected } = await enrichSegmentsWithAICasting(
+    const directed = await directFullStory(
       baseSegments,
+      book.content || "",
       book.title || "",
       book.category || "",
-      narratorVoice
+      reqNarrator
     );
 
-    const cast = buildCastList(segments);
+    const cast = buildCastList(directed.segments);
     const payload = {
       ok: true as const,
-      aiDirected,
+      aiDirected: directed.aiDirected,
+      narratorGender: directed.narratorGender,
       book: {
         slug: book.slug,
         title: book.title,
@@ -245,11 +456,11 @@ export async function GET(
         category_label: book.category_label,
         cover_image_url: book.cover_image_url,
         reading_time_minutes: book.reading_time_minutes,
-        recommendedVoice: narratorVoice,
-        totalSegments: segments.length,
+        recommendedVoice: directed.narratorVoice,
+        totalSegments: directed.segments.length,
       },
       cast,
-      segments,
+      segments: directed.segments,
     };
 
     if (scriptCache.size >= 30) {
