@@ -40,15 +40,16 @@ export async function GET(req: NextRequest) {
   if (!slug) {
     return NextResponse.json({ ok: false, error: "Missing slug" }, { status: 400 });
   }
-  const files = await listPreStoredForSlug(slug);
-  const audioFiles = files.filter((f) => f.includes("/audio/seg-"));
-  const hasScript = files.some((f) => f.endsWith("/default/script.json"));
+  const inv = await listPreStoredForSlug(slug);
+  const audioFiles = inv.pathnames.filter((f) => f.includes("/audio/seg-"));
+  const hasScript = inv.pathnames.some((f) => f.endsWith("/default/script.json"));
   return NextResponse.json({
     ok: true,
     slug,
     hasScript,
     audioCount: audioFiles.length,
-    files,
+    files: inv.pathnames,
+    urlMap: inv.urlMap,
   });
 }
 

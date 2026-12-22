@@ -1,4 +1,4 @@
-import { head, list, put } from "@vercel/blob";
+import { list, put } from "@vercel/blob";
 import type { RadioCastMember, RadioSegment } from "./radio";
 
 export interface StoredRadioScript {
@@ -38,9 +38,13 @@ export async function getPreStoredScript(
   if (!isBlobConfigured()) return null;
   const pathname = makeScriptBlobPath(slug, narratorKey);
   try {
-    const meta = await head(pathname);
-    if (!meta?.url) return null;
-    const res = await fetch(meta.url, { signal: AbortSignal.timeout(5000) });
+    // Use list(prefix, limit: 1) for deterministic pathname lookup across all Blob SDK versions
+    const found = await list({ prefix: pathname, limit: 2 });
+    const exact = found.blobs.find((b) => b.pathname === pathname) || found.blobs[0];
+    if (!exact?.url) return null;
+    const res = await fetch(`${exact.url}?t=${exact.uploadedAt.getTime()}`, {
+      signal: AbortSignal.timeout(5000),
+    });
     if (!res.ok) return null;
     const data = (await res.json()) as StoredRadioScript;
     if (data?.ok && Array.isArray(data.segments) && data.segments.length > 0) {
@@ -84,8 +88,10 @@ export async function findPreStoredAudioUrl(
     ["wav", "audio/wav"],
   ] as const) {
     try {
-      const meta = await head(makeAudioBlobPath(slug, segIdx, voiceName, ext));
-      if (meta?.url) return { url: meta.url, contentType };
+      const pathname = makeAudioBlobPath(slug, segIdx, voiceName, ext);
+      const found = await list({ prefix: pathname, limit: 1 });
+      const exact = found.blobs.find((b) => b.pathname === pathname);
+      if (exact?.url) return { url: exact.url, contentType };
     } catch {
       // Not present in this format
     }
@@ -116,11 +122,17 @@ export async function savePreStoredAudio(
   }
 }
 
-export async function listPreStoredForSlug(slug: string): Promise<string[]> {
-  if (!isBlobConfigured()) return [];
+export interface BlobInventory {
+  pathnames: string[];
+  urlMap: Record<string, string>;
+}
+
+export async function listPreStoredForSlug(slug: string): Promise<BlobInventory> {
+  if (!isBlobConfigured()) return { pathnames: [], urlMap: {} };
   try {
     const safeSlug = slug.replace(/[^a-zA-Z0-9_-]/g, "");
-    const found: string[] = [];
+    const pathnames: string[] = [];
+    const urlMap: Record<string, string> = {};
     let cursor: string | undefined;
     do {
       const page = await list({
@@ -128,11 +140,14 @@ export async function listPreStoredForSlug(slug: string): Promise<string[]> {
         limit: 500,
         cursor,
       });
-      for (const b of page.blobs) found.push(b.pathname);
+      for (const b of page.blobs) {
+        pathnames.push(b.pathname);
+        urlMap[b.pathname] = b.url;
+      }
       cursor = page.hasMore ? page.cursor : undefined;
     } while (cursor);
-    return found;
+    return { pathnames, urlMap };
   } catch {
-    return [];
+    return { pathnames: [], urlMap: {} };
   }
 }

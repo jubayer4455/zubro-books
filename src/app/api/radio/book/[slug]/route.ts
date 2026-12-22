@@ -15,7 +15,11 @@ import {
   VALID_SCENE_MOODS,
   VALID_SPEAKER_ROLES,
 } from "@/lib/radio";
-import { getPreStoredScript, savePreStoredScript } from "@/lib/radio-blob";
+import {
+  getPreStoredScript,
+  listPreStoredForSlug,
+  makeAudioBlobPath,
+} from "@/lib/radio-blob";
 
 export const maxDuration = 60;
 
@@ -396,13 +400,13 @@ export async function GET(
     const { slug } = await context.params;
     const reqNarrator = (req.nextUrl.searchParams.get("narrator") || "").trim();
     const version = (req.nextUrl.searchParams.get("v") || "3").trim();
-    const bypassBlob = req.nextUrl.searchParams.get("fresh") === "1";
+    const bypassCache = req.nextUrl.searchParams.get("fresh") === "1";
     const blobNarratorKey = reqNarrator || "default";
     const cacheKey = `${version}::${slug}::${blobNarratorKey}`;
 
-    if (!bypassBlob) {
+    if (!bypassCache) {
       const hit = scriptCache.get(cacheKey);
-      if (hit && hit.expiresAt > Date.now()) {
+      if (hit && hit.expiresAt > Date.now() && hit.payload.book?.audioPreGenerated) {
         return NextResponse.json(hit.payload, {
           status: 200,
           headers: {
@@ -470,7 +474,23 @@ export async function GET(
       reqNarrator
     );
 
-    const cast = buildCastList(directed.segments);
+    // Hydrate any already-stored Blob MP3/WAV URLs automatically
+    const inv = await listPreStoredForSlug(slug);
+    let hydratedCount = 0;
+    const hydratedSegments = directed.segments.map((s) => {
+      const mp3Path = makeAudioBlobPath(slug, s.index, s.voice, "mp3");
+      const wavPath = makeAudioBlobPath(slug, s.index, s.voice, "wav");
+      const foundUrl = inv.urlMap[mp3Path] || inv.urlMap[wavPath];
+      if (foundUrl) {
+        hydratedCount++;
+        return { ...s, audioUrl: foundUrl };
+      }
+      return s;
+    });
+    const allPreGenerated =
+      hydratedSegments.length > 0 && hydratedCount === hydratedSegments.length;
+
+    const cast = buildCastList(hydratedSegments);
     const payload = {
       ok: true as const,
       aiDirected: directed.aiDirected,
@@ -484,32 +504,32 @@ export async function GET(
         cover_image_url: book.cover_image_url,
         reading_time_minutes: book.reading_time_minutes,
         recommendedVoice: directed.narratorVoice,
-        totalSegments: directed.segments.length,
+        totalSegments: hydratedSegments.length,
+        audioPreGenerated: allPreGenerated,
       },
       cast,
-      segments: directed.segments,
+      segments: hydratedSegments,
     };
 
     if (scriptCache.size >= 30) {
       const oldest = scriptCache.keys().next().value;
       if (oldest) scriptCache.delete(oldest);
     }
-    scriptCache.set(cacheKey, {
-      expiresAt: Date.now() + 6 * 60 * 60 * 1000,
-      payload,
-    });
-
-    // Save generated AI script to Vercel Blob so future listeners use 0 Gemini AI calls
-    if (directed.aiDirected && !bypassBlob) {
-      savePreStoredScript(slug, blobNarratorKey, payload).catch(() => {});
+    if (allPreGenerated) {
+      scriptCache.set(cacheKey, {
+        expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+        payload,
+      });
     }
 
     return NextResponse.json(payload, {
       status: 200,
       headers: {
-        "Cache-Control":
-          "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000",
-        "X-Zubro-Script-Cache": "GEN",
+        // Short CDN TTL if audio is still being pre-generated; 7-day CDN cache once all MP3s are linked!
+        "Cache-Control": allPreGenerated
+          ? "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000"
+          : "public, max-age=15, s-maxage=15",
+        "X-Zubro-Script-Cache": allPreGenerated ? "HYDRATED" : "GEN",
       },
     });
   } catch {
