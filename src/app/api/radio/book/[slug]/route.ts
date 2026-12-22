@@ -15,6 +15,7 @@ import {
   VALID_SCENE_MOODS,
   VALID_SPEAKER_ROLES,
 } from "@/lib/radio";
+import { getPreStoredScript, savePreStoredScript } from "@/lib/radio-blob";
 
 export const maxDuration = 60;
 
@@ -395,18 +396,39 @@ export async function GET(
     const { slug } = await context.params;
     const reqNarrator = (req.nextUrl.searchParams.get("narrator") || "").trim();
     const version = (req.nextUrl.searchParams.get("v") || "3").trim();
-    const cacheKey = `${version}::${slug}::${reqNarrator || "auto"}`;
+    const bypassBlob = req.nextUrl.searchParams.get("fresh") === "1";
+    const blobNarratorKey = reqNarrator || "default";
+    const cacheKey = `${version}::${slug}::${blobNarratorKey}`;
 
-    const hit = scriptCache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
-      return NextResponse.json(hit.payload, {
-        status: 200,
-        headers: {
-          "Cache-Control":
-            "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000",
-          "X-Zubro-Script-Cache": "MEM",
-        },
-      });
+    if (!bypassBlob) {
+      const hit = scriptCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        return NextResponse.json(hit.payload, {
+          status: 200,
+          headers: {
+            "Cache-Control":
+              "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000",
+            "X-Zubro-Script-Cache": "MEM",
+          },
+        });
+      }
+
+      // Check Permanent Vercel Blob Pre-Generated Script (0 Gemini API calls!)
+      const blobScript = await getPreStoredScript(slug, blobNarratorKey);
+      if (blobScript) {
+        scriptCache.set(cacheKey, {
+          expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+          payload: blobScript,
+        });
+        return NextResponse.json(blobScript, {
+          status: 200,
+          headers: {
+            "Cache-Control":
+              "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000",
+            "X-Zubro-Script-Cache": "BLOB",
+          },
+        });
+      }
     }
 
     const supabase = getSupabaseClient();
@@ -476,6 +498,11 @@ export async function GET(
       expiresAt: Date.now() + 6 * 60 * 60 * 1000,
       payload,
     });
+
+    // Save generated AI script to Vercel Blob so future listeners use 0 Gemini AI calls
+    if (directed.aiDirected && !bypassBlob) {
+      savePreStoredScript(slug, blobNarratorKey, payload).catch(() => {});
+    }
 
     return NextResponse.json(payload, {
       status: 200,

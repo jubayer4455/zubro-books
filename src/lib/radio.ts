@@ -268,6 +268,7 @@ export interface RadioSegment {
   voice: RadioVoiceId;
   sceneMood: SceneMood;
   sfxEvent?: SfxType;
+  audioUrl?: string;
 }
 
 export interface RadioCastMember {

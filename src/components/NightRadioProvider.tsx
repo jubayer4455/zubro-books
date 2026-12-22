@@ -208,7 +208,8 @@ export function NightRadioProvider({
       slug: string,
       idx: number,
       speakerVoice: RadioVoiceId,
-      narrVoice: NarratorVoiceId
+      narrVoice: NarratorVoiceId,
+      preStoredUrl?: string
     ): Promise<string> => {
       const key = makeCacheKey(slug, idx, speakerVoice, narrVoice);
       const memUrl = blobCacheRef.current.get(key);
@@ -220,11 +221,21 @@ export function NightRadioProvider({
       const promise = (async () => {
         // 1. Check permanent IndexedDB cache first (0ms offline replay!)
         const idbBlob = await getCachedAudioBlob(key);
-        let blob: Blob;
-        if (idbBlob) {
-          blob = idbBlob;
-        } else {
-          // 2. Otherwise fetch immutable 1-year Edge CDN cached WAV
+        let blob: Blob | null = idbBlob;
+
+        // 2. If pre-generated at publish time, fetch ultra-fast ~60KB MP3 directly from CDN (0 API calls!)
+        if (!blob && preStoredUrl) {
+          try {
+            const cdnRes = await fetch(preStoredUrl);
+            if (cdnRes.ok) {
+              const b = await cdnRes.blob();
+              if (b.size > 1500) blob = b;
+            }
+          } catch {}
+        }
+
+        // 3. Fallback to /api/radio/tts (checks server Blob -> Edge CDN -> Gemini TTS once & stores!)
+        if (!blob) {
           const res = await fetch(
             `/api/radio/tts?v=3&slug=${encodeURIComponent(
               slug
@@ -234,9 +245,9 @@ export function NightRadioProvider({
           );
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           blob = await res.blob();
-          // Persist permanently to IndexedDB in background
-          putCachedAudioBlob(key, blob).catch(() => {});
         }
+
+        putCachedAudioBlob(key, blob).catch(() => {});
 
         const url = URL.createObjectURL(blob);
         if (blobCacheRef.current.size >= 28) {
@@ -370,7 +381,8 @@ export function NightRadioProvider({
           book.slug,
           clampedIdx,
           turnVoice,
-          narrVoice
+          narrVoice,
+          seg.audioUrl
         );
         if (playReqIdRef.current !== reqId) return;
 
@@ -409,7 +421,8 @@ export function NightRadioProvider({
             book.slug,
             clampedIdx + 1,
             next1.voice || narrVoice,
-            narrVoice
+            narrVoice,
+            next1.audioUrl
           ).catch(() => {});
         }
         const next2 = segs[clampedIdx + 2];
@@ -420,7 +433,8 @@ export function NightRadioProvider({
                 book.slug,
                 clampedIdx + 2,
                 next2.voice || narrVoice,
-                narrVoice
+                narrVoice,
+                next2.audioUrl
               ).catch(() => {});
             }
           }, 900);
