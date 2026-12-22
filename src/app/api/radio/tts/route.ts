@@ -8,6 +8,7 @@ import {
   VALID_RADIO_VOICES,
 } from "@/lib/radio";
 import { findPreStoredAudioUrl, savePreStoredAudio } from "@/lib/radio-blob";
+import { synthesizeEdgeBengaliMp3 } from "@/lib/edge-tts";
 
 export const maxDuration = 60;
 
@@ -20,7 +21,10 @@ const TTS_MODELS = [
 ];
 
 // Warm-instance caches & cooldowns (zero wasted retries on dead/rate-limited keys)
-const wavMemoryCache = new Map<string, { buffer: Buffer; model: string; role: string }>();
+const wavMemoryCache = new Map<
+  string,
+  { buffer: Buffer; contentType: string; model: string; role: string }
+>();
 const deadKeys = new Set<string>();
 const rateLimitedUntil = new Map<string, number>();
 
@@ -120,7 +124,7 @@ export async function GET(req: NextRequest) {
     if (memHit) {
       return audioResponse(
         memHit.buffer,
-        "audio/wav",
+        memHit.contentType,
         requestedVoice || "auto",
         memHit.model,
         memHit.role,
@@ -247,8 +251,9 @@ export async function GET(req: NextRequest) {
             if (res.status === 401 || res.status === 403) {
               deadKeys.add(apiKey);
             } else if (res.status === 429) {
-              // Short cooldown so primary gemini-3.8-flash-tts recovers quickly and timbre stays consistent!
-              rateLimitedUntil.set(coolKey, Date.now() + 20_000);
+              const isDaily = /PerDay|per day|FreeTier/i.test(errBody);
+              // Immediate 1h cooldown on PerDay limit so zero time is wasted retrying exhausted free-tier keys!
+              rateLimitedUntil.set(coolKey, Date.now() + (isDaily ? 3600_000 : 20_000));
             }
             continue;
           }
@@ -285,6 +290,7 @@ export async function GET(req: NextRequest) {
           }
           wavMemoryCache.set(memKey, {
             buffer: wav.buffer,
+            contentType: "audio/wav",
             model,
             role: segment.speakerRole,
           });
@@ -304,6 +310,34 @@ export async function GET(req: NextRequest) {
           lastError = err instanceof Error ? err.message : "Network error";
         }
       }
+    }
+
+    // Unlimited Bangladeshi Neural Fallback (bn-BD) if ALL Gemini keys hit daily limit — saves to Blob!
+    const edgeMp3 = await synthesizeEdgeBengaliMp3(
+      speechText,
+      segment.speakerRole,
+      narratorVoice
+    );
+    if (edgeMp3) {
+      if (wavMemoryCache.size >= 40) {
+        const oldest = wavMemoryCache.keys().next().value;
+        if (oldest) wavMemoryCache.delete(oldest);
+      }
+      wavMemoryCache.set(memKey, {
+        buffer: edgeMp3,
+        contentType: "audio/mpeg",
+        model: "bn-bd-neural-fallback",
+        role: segment.speakerRole,
+      });
+      await savePreStoredAudio(slug, segIdx, voiceName, edgeMp3, "audio/mpeg");
+      return audioResponse(
+        edgeMp3,
+        "audio/mpeg",
+        voiceName,
+        "bn-bd-neural-fallback",
+        segment.speakerRole,
+        "GEN"
+      );
     }
 
     return NextResponse.json(

@@ -448,7 +448,7 @@ export function splitStoryIntoRadioSegments(
   const narratorVoice = narratorVoiceOverride || getRecommendedVoice(category);
   const chapters = parseStoryIntoChapters(rawContent, isSeries);
   const segments: RadioSegment[] = [];
-  const NARR_MAX = 380;
+  const NARR_MAX = 600;
   let currentMood: SceneMood = detectSceneMoodFromText(title, category);
   let dialogueAltCounter = 0;
 
