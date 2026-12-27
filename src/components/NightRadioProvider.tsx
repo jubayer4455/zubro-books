@@ -1081,22 +1081,35 @@ export function NightRadioProvider({
                     <Users className="w-3.5 h-3.5 text-[#E07D5F]" />
                     কণ্ঠশিল্পী{aiDirected ? " (AI কাস্ট)" : ""}:
                   </span>
-                  {cast.map((m, idx) => {
-                    const dispLabel = formatSpeakerDisplay(m.label, m.role);
-                    const chipText = dispLabel.includes(m.voiceName)
-                      ? dispLabel
-                      : `${dispLabel} (${m.voiceName})`;
-                    return (
-                      <span
-                        key={`${m.role}-${m.label}-${idx}`}
-                        className={`px-2 py-0.5 rounded-[2px] border text-[10px] ${speakerBadgeClasses(
-                          m.role
-                        )}`}
-                      >
-                        {chipText}
-                      </span>
-                    );
-                  })}
+                  {(() => {
+                    const dedupMap = new Map<string, RadioCastMember>();
+                    for (const m of cast) {
+                      const k =
+                        m.role === "narrator"
+                          ? `narrator::${m.voice}`
+                          : `${m.role}::${m.label}::${m.voice}`;
+                      const prev = dedupMap.get(k);
+                      if (!prev || (m.role === "narrator" && m.label.length > prev.label.length)) {
+                        dedupMap.set(k, m);
+                      }
+                    }
+                    return Array.from(dedupMap.values()).map((m, idx) => {
+                      const dispLabel = formatSpeakerDisplay(m.label, m.role);
+                      const chipText = dispLabel.includes(m.voiceName)
+                        ? dispLabel
+                        : `${dispLabel} (${m.voiceName})`;
+                      return (
+                        <span
+                          key={`${m.role}-${m.label}-${idx}`}
+                          className={`px-2 py-0.5 rounded-[2px] border text-[10px] ${speakerBadgeClasses(
+                            m.role
+                          )}`}
+                        >
+                          {chipText}
+                        </span>
+                      );
+                    });
+                  })()}
                 </div>
               )}
 

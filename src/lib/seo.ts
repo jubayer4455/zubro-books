@@ -138,6 +138,11 @@ export function buildWebsiteJsonLd(books: ZubroBook[], settings: ZubroSettings) 
         logo: `${SITE_URL}/api/icon?size=512`,
         foundingDate: "2026",
         sameAs: settings.facebook_page_url ? [settings.facebook_page_url] : [],
+        address: {
+          "@type": "PostalAddress",
+          addressLocality: "Dhaka",
+          addressCountry: "BD",
+        },
         contactPoint: {
           "@type": "ContactPoint",
           contactType: "editorial support",

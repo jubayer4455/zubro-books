@@ -609,8 +609,18 @@ export function splitStoryIntoRadioSegments(
 export function buildCastList(segments: RadioSegment[]): RadioCastMember[] {
   const seen = new Map<string, RadioCastMember>();
   for (const s of segments) {
-    const key = `${s.speakerRole}::${s.speakerLabel}::${s.voice}`;
-    if (!seen.has(key)) {
+    // Collapse all narrator segments sharing the same voice into one chip (prefer named label over plain "কথক")
+    const key =
+      s.speakerRole === "narrator"
+        ? `narrator::${s.voice}`
+        : `${s.speakerRole}::${s.speakerLabel}::${s.voice}`;
+    const existing = seen.get(key);
+    const shouldReplace =
+      existing &&
+      s.speakerRole === "narrator" &&
+      s.speakerLabel.length > existing.label.length;
+
+    if (!existing || shouldReplace) {
       seen.set(key, {
         role: s.speakerRole,
         label: s.speakerLabel,

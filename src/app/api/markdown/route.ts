@@ -48,10 +48,13 @@ export async function GET(req: NextRequest) {
       .maybeSingle();
 
     if (!book) {
-      return new NextResponse("# ৪০৪ — বইটি পাওয়া যায়নি\n\nমূল গ্রন্থশালা: " + SITE_URL, {
-        status: 404,
-        headers: { "Content-Type": "text/markdown; charset=utf-8", Vary: "Accept" },
-      });
+      return new NextResponse(
+        `# ৪০৪ — বইটি পাওয়া যায়নি\n\nঅনুরোধকৃত বইটি গ্রন্থশালায় খুঁজে পাওয়া যায়নি।\n\n- মূল গ্রন্থশালা: ${SITE_URL}\n- সাইটম্যাপ: ${SITE_URL}/sitemap.xml\n- এজেন্ট গাইড: ${SITE_URL}/llms.txt`,
+        {
+          status: 404,
+          headers: { "Content-Type": "text/markdown; charset=utf-8", Vary: "Accept" },
+        }
+      );
     }
     title = book.title;
     md = [
@@ -101,10 +104,13 @@ export async function GET(req: NextRequest) {
   } else if (path === "/contact") {
     md = `# যোগাযোগ\n\nঅফিসিয়াল ফেসবুক পাতা: https://www.facebook.com/403104726229128`;
   } else {
-    return new NextResponse("# ৪০৪ — পাতাটি পাওয়া যায়নি\n\n" + SITE_URL, {
-      status: 404,
-      headers: { "Content-Type": "text/markdown; charset=utf-8", Vary: "Accept" },
-    });
+    return new NextResponse(
+      `# ৪০৪ — পাতাটি পাওয়া যায়নি\n\nঅনুরোধকৃত ঠিকানাটি ZUBRO গ্রন্থশালায় পাওয়া যায়নি।\n\n- মূল গ্রন্থশালা: ${SITE_URL}\n- সাইটম্যাপ: ${SITE_URL}/sitemap.xml\n- এজেন্ট গাইড: ${SITE_URL}/llms.txt`,
+      {
+        status: 404,
+        headers: { "Content-Type": "text/markdown; charset=utf-8", Vary: "Accept" },
+      }
+    );
   }
 
   return new NextResponse(md, {
