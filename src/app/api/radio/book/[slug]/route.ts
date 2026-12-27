@@ -454,14 +454,17 @@ export async function GET(
       // Check Permanent Supabase Storage Pre-Generated Script (0 Gemini API calls!)
       const storedScript = await getPreStoredScript(slug, blobNarratorKey);
       if (storedScript && isSeriesScriptFresh(storedScript.book, meta)) {
-        scriptCache.set(cacheKey, {
-          expiresAt: Date.now() + (seriesMode ? 15 * 60 * 1000 : 6 * 60 * 60 * 1000),
-          payload: storedScript,
-        });
+        const storedReady = Boolean(storedScript.book?.audioPreGenerated);
+        if (storedReady) {
+          scriptCache.set(cacheKey, {
+            expiresAt: Date.now() + (seriesMode ? 15 * 60 * 1000 : 6 * 60 * 60 * 1000),
+            payload: storedScript,
+          });
+        }
         return NextResponse.json(storedScript, {
           status: 200,
           headers: {
-            "Cache-Control": cacheHeader,
+            "Cache-Control": storedReady ? cacheHeader : "public, max-age=15, s-maxage=15",
             "X-Zubro-Script-Cache": "BLOB",
           },
         });

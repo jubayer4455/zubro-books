@@ -280,8 +280,8 @@ export function NightRadioProvider({
 
       const qs =
         narrVoice === "auto"
-          ? "v=6"
-          : `v=6&narrator=${encodeURIComponent(narrVoice)}`;
+          ? "v=7"
+          : `v=7&narrator=${encodeURIComponent(narrVoice)}`;
       const res = await fetch(
         `/api/radio/book/${encodeURIComponent(slug)}?${qs}`
       );
