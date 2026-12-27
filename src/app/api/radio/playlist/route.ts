@@ -18,9 +18,7 @@ export async function GET(req: NextRequest) {
 
     if (genre === "series") {
       query = query.or("is_series.eq.true,category.eq.series");
-    } else if (genre === "masterpiece") {
-      query = query.in("category", ["masterpiece", "love", "thriller", "mystery"]);
-    } else if (["horror", "love", "thriller"].includes(genre)) {
+    } else if (["horror", "love", "thriller", "masterpiece"].includes(genre)) {
       query = query.eq("category", genre);
     }
 

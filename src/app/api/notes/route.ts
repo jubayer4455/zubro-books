@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { getSupabaseClient } from "@/lib/supabase";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function GET(req: NextRequest) {
-  const slug = req.nextUrl.searchParams.get("slug") || "";
+  const slug = (req.nextUrl.searchParams.get("slug") || "").trim().slice(0, 120);
   if (!slug) {
     return NextResponse.json({ ok: true, notes: [] });
   }
@@ -21,10 +22,26 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { slug, name, note } = await req.json();
-    if (!slug || !note || String(note).trim().length < 3) {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit("notes_post", ip, 8, 10 * 60 * 1000);
+    if (!rl.allowed) {
       return NextResponse.json(
-        { ok: false, error: "অনুগ্রহ করে আপনার অনুভূতি লিখুন।" },
+        { ok: false, error: "কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।" },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
+    const body = await req.json();
+    const slug = typeof body?.slug === "string" ? body.slug.trim().slice(0, 120) : "";
+    const name =
+      typeof body?.name === "string"
+        ? body.name.trim().slice(0, 50)
+        : "নামহীন পাঠক";
+    const note = typeof body?.note === "string" ? body.note.trim().slice(0, 500) : "";
+
+    if (!slug || note.length < 3) {
+      return NextResponse.json(
+        { ok: false, error: "অনুগ্রহ করে অন্তত ৩ অক্ষরের অনুভূতি লিখুন।" },
         { status: 400 }
       );
     }

@@ -8,7 +8,7 @@ import {
   ZubroBook,
   ZubroSettings,
 } from "@/lib/supabase";
-import { CATEGORY_SEO, SITE_URL } from "@/lib/seo";
+import { CATEGORY_SEO, safeJsonLd, SITE_URL } from "@/lib/seo";
 import BookShelfClient from "@/components/BookShelfClient";
 
 export const revalidate = 30;
@@ -93,7 +93,7 @@ export default async function CategoryPage(context: {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <BookShelfClient
         books={books}

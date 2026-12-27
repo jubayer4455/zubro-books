@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,8 +25,11 @@ import {
 } from "@/lib/chapters";
 import { SoundMode, soundscape } from "@/lib/soundscape";
 import BookCoverArtwork from "./BookCoverArtwork";
-import QuoteCardModal from "./QuoteCardModal";
 import { useNightRadio } from "./NightRadioProvider";
+
+const QuoteCardModal = dynamic(() => import("./QuoteCardModal"), {
+  ssr: false,
+});
 
 type ReaderPaper = "paper" | "sepia" | "night";
 
@@ -60,49 +64,53 @@ const PAPER_STYLES: Record<
     accent: string;
     hoverAccent: string;
     accentHex: string;
+    accentBtn: string;
   }
 > = {
   paper: {
     outerBg: "bg-[#EFEAE0] text-[#1A1714]",
     sheetBg:
       "bg-[#FAF7F0] border-[#D8CFC0] text-[#191613] shadow-[0_12px_40px_rgba(28,22,16,0.07)]",
-    barBg: "bg-[#F6F2E9]/95 border-[#D8CFC0] text-[#1A1714]",
+    barBg: "bg-[#F6F2E9]/98 border-[#D8CFC0] text-[#1A1714]",
     ink: "text-[#191613]",
     hoverInk: "hover:text-[#191613]",
     secondary: "text-[#4D453C]",
-    muted: "text-[#7D7366]",
+    muted: "text-[#5E554A]",
     rule: "border-[#DDD4C5]",
     accent: "text-[#8B261D]",
     hoverAccent: "hover:text-[#8B261D]",
     accentHex: "#8B261D",
+    accentBtn: "bg-[#8B261D] text-[#FAF7F0]",
   },
   sepia: {
     outerBg: "bg-[#E2D6BE] text-[#241B12]",
     sheetBg:
       "bg-[#F2E8D4] border-[#CBBBA0] text-[#221910] shadow-[0_12px_40px_rgba(45,32,16,0.1)]",
-    barBg: "bg-[#ECE0C9]/95 border-[#CBBBA0] text-[#241B12]",
+    barBg: "bg-[#ECE0C9]/98 border-[#CBBBA0] text-[#241B12]",
     ink: "text-[#221910]",
     hoverInk: "hover:text-[#221910]",
-    secondary: "text-[#574635]",
-    muted: "text-[#786550]",
+    secondary: "text-[#4A3B2B]",
+    muted: "text-[#5C4B38]",
     rule: "border-[#CFC0A6]",
     accent: "text-[#7F231C]",
     hoverAccent: "hover:text-[#7F231C]",
     accentHex: "#7F231C",
+    accentBtn: "bg-[#7F231C] text-[#FAF7F0]",
   },
   night: {
     outerBg: "bg-[#12100E] text-[#E9E1D4]",
     sheetBg:
       "bg-[#191613] border-[#2C2722] text-[#E9E1D4] shadow-[0_18px_50px_rgba(0,0,0,0.55)]",
-    barBg: "bg-[#141210]/95 border-[#2C2722] text-[#E9E1D4]",
+    barBg: "bg-[#141210]/98 border-[#2C2722] text-[#E9E1D4]",
     ink: "text-[#EDE5D8]",
     hoverInk: "hover:text-[#EDE5D8]",
-    secondary: "text-[#B5AB9C]",
-    muted: "text-[#7E7569]",
+    secondary: "text-[#C2B8AA]",
+    muted: "text-[#A19788]",
     rule: "border-[#2C2722]",
-    accent: "text-[#CF6D4F]",
-    hoverAccent: "hover:text-[#CF6D4F]",
-    accentHex: "#CF6D4F",
+    accent: "text-[#E07D5F]",
+    hoverAccent: "hover:text-[#E07D5F]",
+    accentHex: "#E07D5F",
+    accentBtn: "bg-[#E07D5F] text-[#141210]",
   },
 };
 
@@ -415,11 +423,26 @@ export default function BookReaderView({
     }
   };
 
+  useEffect(() => {
+    if (!tocOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTocOpen(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [tocOpen]);
+
   const p = PAPER_STYLES[paper];
-  const visibleChapters = pagedMode ? [chapters[currentChapter]] : chapters;
-  const showFullTitlePage = !pagedMode || currentChapter === 0;
+  const safeChapterIdx =
+    chapters.length > 0 ? Math.min(currentChapter, chapters.length - 1) : 0;
+  const visibleChapters = pagedMode
+    ? chapters.length > 0
+      ? [chapters[safeChapterIdx]]
+      : []
+    : chapters;
+  const showFullTitlePage = !pagedMode || safeChapterIdx === 0;
   const defaultQuoteSample =
-    chapters[currentChapter]?.paragraphs?.[0]?.slice(0, 220) ||
+    chapters[safeChapterIdx]?.paragraphs?.[0]?.slice(0, 220) ||
     book.excerpt ||
     book.title;
 
@@ -470,20 +493,21 @@ export default function BookReaderView({
         />
       )}
 
-      {/* Quiet Reader Control Bar */}
+      {/* Quiet Reader Control Bar — compact and clipped-free on 390px mobile */}
       <header
         className={`sticky top-0 z-40 backdrop-blur-sm border-b ${p.barBg}`}
       >
-        <div className="max-w-4xl mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-2">
+        <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-1.5 sm:gap-2">
           <Link
             href="/"
-            className={`inline-flex items-center gap-1.5 text-xs sm:text-sm shrink-0 ${p.secondary} ${p.hoverInk} transition-colors`}
+            aria-label="গ্রন্থতালিকায় ফিরে যান"
+            className={`inline-flex items-center gap-1.5 text-xs sm:text-sm shrink-0 p-1 ${p.secondary} ${p.hoverInk} transition-colors`}
           >
             <ArrowLeft className="w-4 h-4" />
-            <span className="hidden xs:inline sm:inline">গ্রন্থতালিকা</span>
+            <span className="hidden sm:inline">গ্রন্থতালিকা</span>
           </Link>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1 sm:gap-2 text-[11px] sm:text-xs min-w-0">
             {/* Listen on Night Story Radio */}
             <button
               type="button"
@@ -492,25 +516,27 @@ export default function BookReaderView({
                 setSoundMode("off");
                 playBookOnRadio(book);
               }}
+              aria-label="রাতের গল্পের রেডিওতে এই গল্পটি শুনুন"
               title="রাতের গল্পের রেডিওতে এই গল্পটি শুনুন"
-              className={`inline-flex items-center gap-1 px-2.5 py-1 border rounded-[2px] whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 border rounded-[2px] whitespace-nowrap transition-colors shrink-0 ${
                 radioBook?.slug === book.slug && radioPlaying
                   ? `${p.accent} border-current font-semibold`
                   : `${p.rule} ${p.secondary} ${p.hoverAccent}`
               }`}
             >
               <Headphones className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">রেডিওতে শুনুন</span>
+              <span className="hidden md:inline">রেডিওতে শুনুন</span>
             </button>
 
             {/* Ambient Soundscape Toggle */}
             <button
               onClick={cycleSoundscape}
+              aria-label={`আবহ-শব্দ: ${SOUND_LABELS[soundMode]}`}
               title="পড়ার আবহ-শব্দ (বৃষ্টির রাত / নিঝুম রাত / নদী)"
-              className={`inline-flex items-center gap-1 px-2.5 py-1 border ${p.rule} rounded-[2px] whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 border ${p.rule} rounded-[2px] whitespace-nowrap transition-colors shrink-0 ${
                 soundMode !== "off"
                   ? `${p.accent} border-current font-medium`
-                  : `${p.muted} ${p.hoverInk}`
+                  : `${p.secondary} ${p.hoverInk}`
               }`}
             >
               {soundMode === "off" ? (
@@ -518,7 +544,7 @@ export default function BookReaderView({
               ) : (
                 <Volume2 className="w-3.5 h-3.5" />
               )}
-              <span>{SOUND_LABELS[soundMode]}</span>
+              <span className="hidden sm:inline">{SOUND_LABELS[soundMode]}</span>
             </button>
 
             {/* Paper Tone Selector */}
@@ -527,30 +553,30 @@ export default function BookReaderView({
             >
               <button
                 onClick={() => changePaper("paper")}
-                className={`px-2 py-1 transition-colors ${
+                className={`px-1.5 sm:px-2 py-1.5 transition-colors ${
                   paper === "paper"
                     ? "bg-[#191613] text-[#FAF7F0] font-medium"
-                    : `${p.muted} ${p.hoverInk}`
+                    : `${p.secondary} ${p.hoverInk}`
                 }`}
               >
                 কাগজ
               </button>
               <button
                 onClick={() => changePaper("sepia")}
-                className={`px-2 py-1 border-x ${p.rule} transition-colors ${
+                className={`px-1.5 sm:px-2 py-1.5 border-x ${p.rule} transition-colors ${
                   paper === "sepia"
                     ? "bg-[#573D26] text-[#FAF3E3] font-medium"
-                    : `${p.muted} ${p.hoverInk}`
+                    : `${p.secondary} ${p.hoverInk}`
                 }`}
               >
                 পুরনো
               </button>
               <button
                 onClick={() => changePaper("night")}
-                className={`px-2 py-1 transition-colors ${
+                className={`px-1.5 sm:px-2 py-1.5 transition-colors ${
                   paper === "night"
                     ? "bg-[#E9E1D4] text-[#141210] font-medium"
-                    : `${p.muted} ${p.hoverInk}`
+                    : `${p.secondary} ${p.hoverInk}`
                 }`}
               >
                 রাত
@@ -563,7 +589,8 @@ export default function BookReaderView({
             >
               <button
                 onClick={() => adjustFont(-2)}
-                className={`px-2 py-1 ${p.secondary} ${p.hoverInk}`}
+                aria-label="অক্ষর ছোট করুন"
+                className={`px-1.5 sm:px-2 py-1.5 ${p.secondary} ${p.hoverInk}`}
                 title="অক্ষর ছোট করুন"
               >
                 অ−
@@ -571,7 +598,8 @@ export default function BookReaderView({
               <span className="h-3.5 w-[1px] bg-current opacity-15" />
               <button
                 onClick={() => adjustFont(2)}
-                className={`px-2 py-1 ${p.secondary} ${p.hoverInk}`}
+                aria-label="অক্ষর বড় করুন"
+                className={`px-1.5 sm:px-2 py-1.5 ${p.secondary} ${p.hoverInk}`}
                 title="অক্ষর বড় করুন"
               >
                 অ+
@@ -581,9 +609,12 @@ export default function BookReaderView({
             {/* Bookmark Toggle */}
             <button
               onClick={toggleBookmark}
+              aria-label={
+                bookmarked ? "সংরক্ষিত তালিকা থেকে সরান" : "বইটি সংরক্ষণ করুন"
+              }
               title={bookmarked ? "সংরক্ষিত তালিকা থেকে সরান" : "বইটি সংরক্ষণ করুন"}
               className={`p-1.5 border ${p.rule} rounded-[2px] shrink-0 ${
-                bookmarked ? p.accent : p.muted
+                bookmarked ? p.accent : p.secondary
               }`}
             >
               <Bookmark
@@ -595,12 +626,14 @@ export default function BookReaderView({
             {chapters.length > 1 && (
               <button
                 onClick={() => setTocOpen(!tocOpen)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 border ${p.rule} rounded-[2px] shrink-0 ${p.secondary} ${p.hoverInk}`}
+                aria-label="সূচিপত্র খুলুন"
+                aria-expanded={tocOpen}
+                className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 border ${p.rule} rounded-[2px] shrink-0 ${p.secondary} ${p.hoverInk}`}
               >
                 <List className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">সূচিপত্র</span>
                 <span>
-                  ({toBanglaNumber(currentChapter + 1)}/
+                  ({toBanglaNumber(safeChapterIdx + 1)}/
                   {toBanglaNumber(chapters.length)})
                 </span>
               </button>
@@ -648,7 +681,7 @@ export default function BookReaderView({
       </header>
 
       {/* Main Printed Book Page Sheet */}
-      <main className="max-w-3xl mx-auto px-3 sm:px-6 py-6 sm:py-12">
+      <main className="max-w-3xl mx-auto px-3 sm:px-6 pt-6 pb-28 sm:pt-12 sm:pb-32">
         <article
           className={`relative border rounded-[2px] px-5 sm:px-14 md:px-20 py-9 sm:py-16 transition-colors ${p.sheetBg}`}
         >
@@ -688,7 +721,11 @@ export default function BookReaderView({
                     </span>
                     <span>·</span>
                     <span>
-                      {toBanglaNumber(chapters.length)}টি {sectionWord}
+                      {isSeriesBook && book.total_episodes
+                        ? `প্রকাশিত ${toBanglaNumber(chapters.length)}টি পর্ব (মোট ${toBanglaNumber(
+                            book.total_episodes
+                          )} পর্ব)`
+                        : `${toBanglaNumber(chapters.length)}টি ${sectionWord}`}
                     </span>
                     <span>·</span>
                     <span>{formatBanglaDate(book.published_at)}</span>
@@ -873,11 +910,10 @@ export default function BookReaderView({
                 {toBanglaNumber(chapters.length)}
               </span>
 
-              {currentChapter < chapters.length - 1 ? (
+              {safeChapterIdx < chapters.length - 1 ? (
                 <button
-                  onClick={() => goToChapter(currentChapter + 1)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[2px] text-xs sm:text-sm font-medium text-[#FAF7F0] transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: p.accentHex }}
+                  onClick={() => goToChapter(safeChapterIdx + 1)}
+                  className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-[2px] text-xs sm:text-sm font-medium transition-opacity hover:opacity-90 ${p.accentBtn}`}
                 >
                   <span>পরবর্তী {sectionWord}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -971,6 +1007,7 @@ export default function BookReaderView({
                 maxLength={50}
                 value={readerName}
                 onChange={(e) => setReaderName(e.target.value)}
+                aria-label="আপনার নাম (ঐচ্ছিক)"
                 placeholder="আপনার নাম (ঐচ্ছিক)"
                 className={`px-3.5 py-2 bg-transparent border ${p.rule} focus:outline-none text-xs sm:text-sm rounded-[2px]`}
               />
@@ -981,6 +1018,7 @@ export default function BookReaderView({
                   maxLength={500}
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}
+                  aria-label="গল্প সম্পর্কে আপনার অনুভূতি"
                   placeholder="গল্পের কোন অংশটি ছুঁয়ে গেছে বা কেমন লেগেছে লিখুন..."
                   className={`w-full px-3.5 py-2 bg-transparent border ${p.rule} focus:outline-none text-xs sm:text-sm font-serifBn rounded-[2px]`}
                 />
@@ -992,8 +1030,7 @@ export default function BookReaderView({
               <button
                 type="submit"
                 disabled={noteSubmitting}
-                className="px-5 py-2 rounded-[2px] text-xs sm:text-sm font-medium text-[#FAF7F0] hover:opacity-90 transition-opacity"
-                style={{ backgroundColor: p.accentHex }}
+                className={`px-5 py-2 rounded-[2px] text-xs sm:text-sm font-medium hover:opacity-90 transition-opacity ${p.accentBtn}`}
               >
                 {noteSubmitting ? "প্রকাশিত হচ্ছে..." : "অনুভূতি যুক্ত করুন"}
               </button>

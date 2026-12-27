@@ -8,10 +8,12 @@
   --bg-subtle: #ebe3d3;
   --ink-primary: #191613;
   --ink-secondary: #4e473f;
-  --ink-muted: #7d7367;
+  --ink-muted: #5e554a;
   --rule-hairline: #d6ccbc;
   --rule-strong: #2b2520;
   --accent-ink: #8b261d;
+  --accent-btn-bg: #8b261d;
+  --accent-btn-ink: #faf7f0;
   --accent-soft: rgba(139, 38, 29, 0.08);
 }
 
@@ -20,12 +22,14 @@
   --bg-sheet: #1c1916;
   --bg-subtle: #24201c;
   --ink-primary: #ece4d7;
-  --ink-secondary: #b5ab9c;
-  --ink-muted: #80776b;
+  --ink-secondary: #c2b8aa;
+  --ink-muted: #a19788;
   --rule-hairline: #2e2924;
   --rule-strong: #cfc4b4;
-  --accent-ink: #cf6d4f;
-  --accent-soft: rgba(207, 109, 79, 0.12);
+  --accent-ink: #e07d5f;
+  --accent-btn-bg: #e07d5f;
+  --accent-btn-ink: #141210;
+  --accent-soft: rgba(224, 125, 95, 0.14);
 }
 
 html {
@@ -131,21 +135,15 @@ body {
     );
 }
 
-/* Editorial first-letter emphasis in Bengali story chapters */
-.story-lead-paragraph::first-letter {
-  font-family: var(--font-display-bn), var(--font-serif-bn), serif;
-  font-size: 2.35em;
-  line-height: 0.95;
-  float: left;
-  padding-right: 0.22em;
-  padding-top: 0.06em;
-  color: var(--reader-accent, #8b261d);
+/* Clean editorial spacing without breaking Bengali conjunct characters via ::first-letter */
+.story-lead-paragraph {
+  letter-spacing: 0.005em;
 }
 
 /* Defer off-screen rendering for below-the-fold book cards */
 .deferred-shelf-card {
   content-visibility: auto;
-  contain-intrinsic-size: auto none auto 380px;
+  contain-intrinsic-size: auto 380px;
 }
 
 /* Hide horizontal scrollbar on mobile category strip */

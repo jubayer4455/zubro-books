@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseClient } from "@/lib/supabase";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   listPreStoredForSlug,
   makeScriptBlobPath,
@@ -58,8 +59,16 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
     const storeKey = await resolveStoreToken(req);
     if (!storeKey) {
+      const rl = checkRateLimit("radio_store_auth_fail", ip, 10, 10 * 60 * 1000);
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { ok: false, error: "Too many unauthorized attempts" },
+          { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+        );
+      }
       return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
 

@@ -2,6 +2,10 @@ import { ZubroBook, ZubroSettings } from "./supabase";
 
 export const SITE_URL = "https://zubrobooks.vercel.app";
 
+export function safeJsonLd(data: unknown): string {
+  return JSON.stringify(data).replace(/</g, "\\u003c");
+}
+
 export interface CategorySeoMeta {
   slug: string;
   label: string;
@@ -129,7 +133,17 @@ export function buildWebsiteJsonLd(books: ZubroBook[], settings: ZubroSettings) 
         "@type": "Organization",
         name: settings.site_title,
         url: SITE_URL,
+        description:
+          "ZUBRO (জুব্রো) — বাংলা মাস্টারপিস গল্প, অতিপ্রাকৃত হরর, প্রেম-সংসার, থ্রিলার ও ধারাবাহিক উপন্যাসের স্বাধীন ডিজিটাল গ্রন্থশালা ও রাতের অডিও-ড্রামা রেডিও।",
+        logo: `${SITE_URL}/api/icon?size=512`,
+        foundingDate: "2026",
         sameAs: settings.facebook_page_url ? [settings.facebook_page_url] : [],
+        contactPoint: {
+          "@type": "ContactPoint",
+          contactType: "editorial support",
+          url: `${SITE_URL}/contact`,
+          availableLanguage: ["Bengali", "English"],
+        },
       },
     },
     {
@@ -158,7 +172,11 @@ export function buildBookJsonLd(book: ZubroBook) {
     .split(/\s+/)
     .filter(Boolean).length;
   const bookUrl = `${SITE_URL}/book/${book.slug}`;
-  const coverUrl = `${SITE_URL}/api/cover/${book.slug}?ed=2`;
+  const coverUrl = book.cover_image_url
+    ? `${SITE_URL}/api/cover/${book.slug}?ed=2`
+    : `${SITE_URL}/api/og?title=${encodeURIComponent(book.title)}&cat=${encodeURIComponent(
+        book.category_label || "বাংলা গল্প"
+      )}`;
   const catSlug = CATEGORY_SEO[book.category] ? book.category : "masterpiece";
 
   return [

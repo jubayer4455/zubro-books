@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseClient } from "@/lib/supabase";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   getRecommendedVoice,
   NarratorVoiceId,
@@ -11,6 +12,7 @@ import { findPreStoredAudioUrl, savePreStoredAudio } from "@/lib/radio-blob";
 import { synthesizeEdgeBengaliMp3 } from "@/lib/edge-tts";
 
 export const maxDuration = 60;
+const ALLOWED_TTS_VERSIONS = new Set(["3", "7"]);
 
 // 4 verified live Bengali TTS models × 3 healthy Gemini keys = 12-way failover!
 const TTS_MODELS = [
@@ -85,7 +87,7 @@ function audioResponse(
   voiceName: string,
   model: string,
   role: string,
-  cacheStatus: "MEM" | "BLOB" | "GEN"
+  cacheStatus: "MEM" | "STORAGE" | "GEN"
 ) {
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
@@ -118,7 +120,8 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const version = (req.nextUrl.searchParams.get("v") || "3").trim();
+    const rawVersion = (req.nextUrl.searchParams.get("v") || "3").trim();
+    const version = ALLOWED_TTS_VERSIONS.has(rawVersion) ? rawVersion : "3";
     const memKey = `${version}::${slug}::${requestedNarrator || "auto"}::${requestedVoice || "auto"}::${segIdx}`;
     const memHit = wavMemoryCache.get(memKey);
     if (memHit) {
@@ -132,14 +135,14 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Check permanent Vercel Blob store BEFORE touching Supabase or Gemini TTS API!
+    // Check permanent Supabase Storage BEFORE touching Supabase DB or Gemini TTS API!
     if (requestedVoice && VALID_RADIO_VOICES.has(requestedVoice)) {
       const preStored = await findPreStoredAudioUrl(slug, segIdx, requestedVoice);
       if (preStored) {
-        const blobRes = await fetch(preStored.url, { signal: AbortSignal.timeout(8000) });
-        if (blobRes.ok) {
-          const buf = Buffer.from(await blobRes.arrayBuffer());
-          return audioResponse(buf, preStored.contentType, requestedVoice, "blob-stored", "cast", "BLOB");
+        const storedRes = await fetch(preStored.url, { signal: AbortSignal.timeout(8000) });
+        if (storedRes.ok) {
+          const buf = Buffer.from(await storedRes.arrayBuffer());
+          return audioResponse(buf, preStored.contentType, requestedVoice, "storage-cached", "cast", "STORAGE");
         }
       }
     }
@@ -193,6 +196,35 @@ export async function GET(req: NextRequest) {
     const voiceName = VALID_RADIO_VOICES.has(requestedVoice)
       ? requestedVoice
       : segment.voice || narratorVoice;
+
+    // Check permanent Supabase Storage again using the resolved character voice BEFORE burning any Gemini quota!
+    if (!requestedVoice) {
+      const preStored = await findPreStoredAudioUrl(slug, segIdx, voiceName);
+      if (preStored) {
+        const storedRes = await fetch(preStored.url, { signal: AbortSignal.timeout(8000) });
+        if (storedRes.ok) {
+          const buf = Buffer.from(await storedRes.arrayBuffer());
+          return audioResponse(
+            buf,
+            preStored.contentType,
+            voiceName,
+            "storage-cached",
+            segment.speakerRole,
+            "STORAGE"
+          );
+        }
+      }
+    }
+
+    // Rate-limit live on-demand TTS generation so bots cannot exhaust Gemini quota
+    const ip = getClientIp(req);
+    const rl = checkRateLimit("tts_ondemand_gen", ip, 45, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: "Too many TTS requests" },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
 
     const speechText =
       (segment.speakerRole === "ghost" ||
@@ -272,18 +304,6 @@ export async function GET(req: NextRequest) {
           const rawBuf = Buffer.from(inline.data, "base64");
           const wav = ensureWavBuffer(rawBuf, inline.mimeType || "audio/wav");
 
-          // Check Blob again with resolved cast voice before generating via Gemini
-          if (!requestedVoice) {
-            const preStored = await findPreStoredAudioUrl(slug, segIdx, voiceName);
-            if (preStored) {
-              const blobRes = await fetch(preStored.url, { signal: AbortSignal.timeout(8000) });
-              if (blobRes.ok) {
-                const buf = Buffer.from(await blobRes.arrayBuffer());
-                return audioResponse(buf, preStored.contentType, voiceName, "blob-stored", segment.speakerRole, "BLOB");
-              }
-            }
-          }
-
           if (wavMemoryCache.size >= 40) {
             const oldest = wavMemoryCache.keys().next().value;
             if (oldest) wavMemoryCache.delete(oldest);
@@ -295,7 +315,7 @@ export async function GET(req: NextRequest) {
             role: segment.speakerRole,
           });
 
-          // Persist permanently to Vercel Blob so no future listener ever calls Gemini again!
+          // Persist permanently to Supabase Storage so no future listener ever calls Gemini again!
           await savePreStoredAudio(slug, segIdx, voiceName, wav.buffer, "audio/wav");
 
           return audioResponse(

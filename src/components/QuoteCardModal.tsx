@@ -211,8 +211,24 @@ export default function QuoteCardModal({
     }, "image/png");
   };
 
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="উদ্ধৃতি কার্ড স্টুডিও"
+    >
       <div className="bg-[#FAF7F0] text-[#191613] border border-[#D6CCBC] max-w-2xl w-full p-5 sm:p-7 shadow-2xl my-auto">
         <div className="flex items-center justify-between pb-4 border-b border-[#D6CCBC]">
           <div>
@@ -225,7 +241,8 @@ export default function QuoteCardModal({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 border border-[#D6CCBC] hover:border-[#191613]"
+            aria-label="উদ্ধৃতি কার্ড বন্ধ করুন"
+            className="p-2 border border-[#D6CCBC] hover:border-[#191613]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -263,10 +280,14 @@ export default function QuoteCardModal({
             </div>
 
             <div>
-              <label className="block text-xs text-[#575047] mb-1.5">
+              <label
+                htmlFor="zubro-quote-textarea"
+                className="block text-xs text-[#4E473F] mb-1.5"
+              >
                 নির্বাচিত পংক্তি (প্রয়োজনে সম্পাদনা করতে পারেন)
               </label>
               <textarea
+                id="zubro-quote-textarea"
                 rows={4}
                 maxLength={340}
                 value={quote}

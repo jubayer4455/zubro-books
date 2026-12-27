@@ -229,6 +229,12 @@ export default function BookShelfClient({
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
+    // Wait: savedCount counts unique saved books across bookmarks + favorites
+  const savedSet = useMemo(
+    () => new Set([...bookmarks, ...favorites]),
+    [bookmarks, favorites]
+  );
+
   const filteredBooks = useMemo(() => {
     const sourceBooks =
       searchQuery.trim().length >= 2 && remoteSearchItems !== null
@@ -247,10 +253,6 @@ export default function BookShelfClient({
           recentSlugs.includes(b.slug);
       } else if (activeCategory === "series") {
         catMatch = Boolean(b.is_series) || b.category === "series";
-      } else if (activeCategory === "masterpiece") {
-        catMatch = ["masterpiece", "love", "thriller", "mystery"].includes(
-          b.category
-        );
       } else {
         catMatch = b.category === activeCategory;
       }
@@ -283,9 +285,9 @@ export default function BookShelfClient({
         </div>
       )}
 
-      <header className="bg-[var(--bg-canvas)]/95 sticky top-0 z-40 backdrop-blur-sm border-b border-[var(--rule-hairline)]">
+      <header className="bg-[var(--bg-canvas)] sticky top-0 z-40 border-b border-[var(--rule-hairline)] shadow-[0_1px_0_rgba(25,22,19,0.04)]">
         <div className="border-b border-[var(--rule-hairline)]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-9 flex items-center justify-between text-[11px] sm:text-xs text-[var(--ink-muted)]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-10 flex items-center justify-between text-[11px] sm:text-xs text-[var(--ink-muted)]">
             <div className="flex items-center gap-2">
               <span>গ্রন্থশালা সংকলন</span>
               <span>·</span>
@@ -296,7 +298,7 @@ export default function BookShelfClient({
               {installPrompt && (
                 <button
                   onClick={handleInstallApp}
-                  className="inline-flex items-center gap-1 text-[var(--accent-ink)] font-medium hover:underline"
+                  className="inline-flex items-center gap-1 text-[var(--accent-ink)] font-medium hover:underline py-1"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>অ্যাপ ইনস্টল</span>
@@ -306,7 +308,8 @@ export default function BookShelfClient({
               <button
                 type="button"
                 onClick={handleToggleAlerts}
-                className={`relative inline-flex items-center gap-1 transition-colors ${
+                aria-label="নতুন গল্প বা পর্বের অ্যালার্ট"
+                className={`relative inline-flex items-center gap-1 py-1 transition-colors ${
                   alertsOn
                     ? "text-[var(--accent-ink)] font-medium"
                     : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -322,7 +325,7 @@ export default function BookShelfClient({
                   {alertsOn ? "অ্যালার্ট চালু" : "নতুন পর্ব"}
                 </span>
                 {newBooksCount > 0 && (
-                  <span className="inline-flex items-center justify-center px-1.5 h-4 rounded-full bg-[var(--accent-ink)] text-[#FAF7F0] text-[10px]">
+                  <span className="inline-flex items-center justify-center px-1.5 h-4 rounded-full bg-[var(--accent-btn-bg)] text-[var(--accent-btn-ink)] font-semibold text-[10px]">
                     {toBanglaNumber(newBooksCount)}
                   </span>
                 )}
@@ -377,7 +380,7 @@ export default function BookShelfClient({
             <button
               type="button"
               onClick={() => openRadio()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--accent-ink)]/50 bg-[var(--accent-soft)] text-[var(--accent-ink)] font-medium hover:bg-[var(--accent-ink)] hover:text-[#FAF7F0] transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--accent-ink)]/60 bg-[var(--accent-soft)] text-[var(--accent-ink)] font-medium hover:bg-[var(--accent-btn-bg)] hover:text-[var(--accent-btn-ink)] hover:border-transparent transition-colors"
             >
               <Radio className="w-3.5 h-3.5" />
               <span>রাতের গল্পের রেডিও</span>
@@ -388,12 +391,12 @@ export default function BookShelfClient({
             >
               গ্রন্থতালিকা
             </a>
-            {bookmarks.length > 0 && (
+            {savedSet.size > 0 && (
               <button
                 onClick={() => setActiveCategory("saved")}
                 className="hidden sm:inline hover:text-[var(--accent-ink)] transition-colors"
               >
-                সংরক্ষিত ({toBanglaNumber(bookmarks.length)})
+                আমার লাইব্রেরি ({toBanglaNumber(savedSet.size)})
               </button>
             )}
             {featuredBook && (
@@ -529,7 +532,7 @@ export default function BookShelfClient({
                   <button
                     type="button"
                     onClick={() => playBookOnRadio(featuredBook)}
-                    className="inline-flex items-center gap-2 px-4 py-3 border border-[var(--accent-ink)]/55 text-[var(--accent-ink)] hover:bg-[var(--accent-ink)] hover:text-[#FAF7F0] rounded-[2px] text-xs sm:text-sm font-medium transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-3 border border-[var(--accent-ink)]/60 text-[var(--accent-ink)] hover:bg-[var(--accent-btn-bg)] hover:text-[var(--accent-btn-ink)] hover:border-transparent rounded-[2px] text-xs sm:text-sm font-medium transition-colors"
                   >
                     <Headphones className="w-4 h-4" />
                     <span>রেডিওতে শুনুন</span>
@@ -563,19 +566,19 @@ export default function BookShelfClient({
         id="bookshelf"
         className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16"
       >
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-[var(--rule-hairline)] pb-0 mb-10 sm:mb-14">
-          <div className="flex items-center gap-5 sm:gap-7 overflow-x-auto no-scrollbar">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[var(--rule-hairline)] pb-0 mb-10 sm:mb-14">
+          <div className="flex items-center flex-wrap sm:flex-wrap gap-x-4 gap-y-1 sm:gap-x-6">
             {CATEGORIES.map((cat) => {
               const active = activeCategory === cat.id;
               const label =
-                cat.id === "saved" && bookmarks.length > 0
-                  ? `${cat.label} (${toBanglaNumber(bookmarks.length)})`
+                cat.id === "saved" && savedSet.size > 0
+                  ? `${cat.label} (${toBanglaNumber(savedSet.size)})`
                   : cat.label;
               return (
                 <button
                   key={cat.id}
                   onClick={() => setActiveCategory(cat.id)}
-                  className={`pb-3.5 text-sm whitespace-nowrap border-b-2 transition-colors ${
+                  className={`py-2.5 text-sm whitespace-nowrap border-b-2 transition-colors ${
                     active
                       ? "border-[var(--accent-ink)] text-[var(--ink-primary)] font-semibold"
                       : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
@@ -587,33 +590,61 @@ export default function BookShelfClient({
             })}
           </div>
 
-          <div className="relative w-full md:w-64 pb-2.5">
+          <div className="relative w-full lg:w-64 pb-2.5 shrink-0">
             <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-0 top-2.5" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && searchQuery) {
+                  setSearchQuery("");
+                }
+              }}
               placeholder="শিরোনাম বা শব্দ দিয়ে খুঁজুন..."
               aria-label="বই বা গল্প খুঁজুন"
-              className="w-full pl-6 pr-2 py-1.5 bg-transparent border-b border-[var(--rule-hairline)] focus:border-[var(--ink-primary)] focus:outline-none text-xs sm:text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
+              className="w-full pl-6 pr-7 py-1.5 bg-transparent border-b border-[var(--rule-hairline)] focus:border-[var(--ink-primary)] focus:outline-none text-xs sm:text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="সার্চ মুছুন"
+                className="absolute right-0 top-1.5 px-1.5 py-0.5 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                ✕
+              </button>
+            )}
           </div>
         </div>
 
         {filteredBooks.length === 0 ? (
-          <div className="py-20 text-center border border-[var(--rule-hairline)] bg-[var(--bg-sheet)] px-4">
+          <div className="py-20 text-center border border-[var(--rule-hairline)] bg-[var(--bg-sheet)] px-4 space-y-3">
             <p className="font-displayBn text-xl text-[var(--ink-primary)]">
-              {activeCategory === "saved"
+              {searchQuery.trim()
+                ? `“${searchQuery.trim()}” এর সাথে মিলে এমন কোনো বই পাওয়া যায়নি।`
+                : activeCategory === "saved"
                 ? "আপনার সংরক্ষিত তালিকায় এখনো কোনো বই নেই।"
                 : activeCategory === "series"
-                ? "পরবর্তী শুক্রবার রাত ৮:৩০-এ নতুন ৪-পর্বের ধারাবাহিক উপন্যাস শুরু হবে।"
+                ? "বর্তমানে কোনো ধারাবাহিক উপন্যাস তালিকায় নেই।"
                 : "এই বিভাগে এখনো কোনো বই সংযোজিত হয়নি।"}
             </p>
-            <p className="font-serifBn text-sm text-[var(--ink-muted)] mt-2">
-              {activeCategory === "saved"
-                ? "যেকোনো বইয়ের নিচে বা ভেতরে বুকমার্ক চিহ্নে ক্লিক করে প্রিয় বই সংরক্ষণ করে রাখতে পারেন।"
+            <p className="font-serifBn text-sm text-[var(--ink-muted)]">
+              {searchQuery.trim()
+                ? "অন্য কোনো শব্দ বা বইয়ের নাম দিয়ে খুঁজে দেখুন।"
+                : activeCategory === "saved"
+                ? "যেকোনো বইয়ের ওপর বুকমার্ক বা ভালোবাসা চিহ্নে ক্লিক করে প্রিয় বই সংরক্ষণ করতে পারেন।"
                 : "ফেসবুক পাতায় নতুন দীর্ঘ গল্প প্রকাশিত হলেই স্বয়ংক্রিয়ভাবে এখানে গ্রন্থাকারে যুক্ত হবে।"}
             </p>
+            {searchQuery.trim() && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="mt-2 inline-flex items-center gap-1.5 px-5 py-2 border border-[var(--rule-hairline)] hover:border-[var(--ink-primary)] text-xs sm:text-sm text-[var(--ink-primary)] transition-colors"
+              >
+                সব বই দেখুন
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -624,99 +655,112 @@ export default function BookShelfClient({
               const isRadioActive = radioBook?.slug === book.slug && radioPlaying;
 
               return (
-                <Link
+                <div
                   key={book.id}
-                  href={`/book/${book.slug}`}
                   className={`group flex flex-col relative ${
                     idx >= 4 ? "deferred-shelf-card" : ""
                   }`}
                 >
-                  <div className="pb-4 border-b border-[var(--rule-hairline)] relative">
-                    <BookCoverArtwork book={book} size="md" />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      playBookOnRadio(book);
+                    }}
+                    aria-label={`${book.title} রেডিওতে শুনুন`}
+                    title="রাতের গল্পের রেডিওতে শুনুন"
+                    className={`absolute top-2.5 left-2.5 z-30 p-2 bg-[var(--bg-sheet)]/95 border border-[var(--rule-hairline)] transition-opacity ${
+                      isRadioActive
+                        ? "opacity-100 text-[var(--accent-ink)] border-[var(--accent-ink)]"
+                        : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100 text-[var(--ink-secondary)] hover:text-[var(--accent-ink)]"
+                    }`}
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                  </button>
+
+                  <div className="absolute top-2.5 right-4 z-30 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => handleToggleFavorite(e, book.slug)}
+                      aria-label={
+                        favorites.includes(book.slug)
+                          ? `${book.title} প্রিয় তালিকা থেকে সরান`
+                          : `${book.title} প্রিয় গল্পে যোগ করুন`
+                      }
+                      title={
+                        favorites.includes(book.slug)
+                          ? "প্রিয় তালিকা থেকে সরান"
+                          : "প্রিয় গল্পে যোগ করুন"
+                      }
+                      className={`p-2 bg-[var(--bg-sheet)]/95 border border-[var(--rule-hairline)] transition-opacity ${
+                        favorites.includes(book.slug)
+                          ? "opacity-100 text-[#C23B2E]"
+                          : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100 text-[var(--ink-secondary)]"
+                      }`}
+                    >
+                      <Heart
+                        className={`w-3.5 h-3.5 ${
+                          favorites.includes(book.slug) ? "fill-current" : ""
+                        }`}
+                      />
+                    </button>
 
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        playBookOnRadio(book);
-                      }}
-                      title="রাতের গল্পের রেডিওতে শুনুন"
-                      className={`absolute top-2.5 left-2.5 z-30 p-1.5 bg-[var(--bg-sheet)]/95 border border-[var(--rule-hairline)] transition-opacity ${
-                        isRadioActive
-                          ? "opacity-100 text-[var(--accent-ink)] border-[var(--accent-ink)]"
-                          : "opacity-0 group-hover:opacity-100 text-[var(--ink-secondary)] hover:text-[var(--accent-ink)]"
+                      onClick={(e) => toggleBookmark(e, book.slug)}
+                      aria-label={
+                        saved
+                          ? `${book.title} সংরক্ষণ সরান`
+                          : `${book.title} পরে পড়ার জন্য সংরক্ষণ করুন`
+                      }
+                      title={saved ? "সংরক্ষণ সরান" : "পরে পড়ার জন্য সংরক্ষণ করুন"}
+                      className={`p-2 bg-[var(--bg-sheet)]/95 border border-[var(--rule-hairline)] transition-opacity ${
+                        saved
+                          ? "opacity-100 text-[var(--accent-ink)]"
+                          : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100 text-[var(--ink-secondary)]"
                       }`}
                     >
-                      <Headphones className="w-3.5 h-3.5" />
+                      <Bookmark
+                        className={`w-3.5 h-3.5 ${saved ? "fill-current" : ""}`}
+                      />
                     </button>
+                  </div>
 
-                    <div className="absolute top-2.5 right-4 z-30 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={(e) => handleToggleFavorite(e, book.slug)}
-                        title={
-                          favorites.includes(book.slug)
-                            ? "প্রিয় তালিকা থেকে সরান"
-                            : "প্রিয় গল্পে যোগ করুন"
-                        }
-                        className={`p-1.5 bg-[var(--bg-sheet)]/90 border border-[var(--rule-hairline)] transition-opacity ${
-                          favorites.includes(book.slug)
-                            ? "opacity-100 text-[#C23B2E]"
-                            : "opacity-0 group-hover:opacity-100 text-[var(--ink-secondary)]"
-                        }`}
-                      >
-                        <Heart
-                          className={`w-3.5 h-3.5 ${
-                            favorites.includes(book.slug) ? "fill-current" : ""
-                          }`}
-                        />
-                      </button>
+                  <Link href={`/book/${book.slug}`} className="block">
+                    <div className="pb-4 border-b border-[var(--rule-hairline)] relative">
+                      <BookCoverArtwork book={book} size="md" />
 
-                      <button
-                        onClick={(e) => toggleBookmark(e, book.slug)}
-                        title={saved ? "সংরক্ষণ সরান" : "পরে পড়ার জন্য সংরক্ষণ করুন"}
-                        className={`p-1.5 bg-[var(--bg-sheet)]/90 border border-[var(--rule-hairline)] transition-opacity ${
-                          saved
-                            ? "opacity-100 text-[var(--accent-ink)]"
-                            : "opacity-0 group-hover:opacity-100 text-[var(--ink-secondary)]"
-                        }`}
-                      >
-                        <Bookmark
-                          className={`w-3.5 h-3.5 ${saved ? "fill-current" : ""}`}
-                        />
-                      </button>
+                      {prog && prog.pct > 0 && (
+                        <div className="mt-3 h-[2px] w-full bg-[var(--rule-hairline)]">
+                          <div
+                            className="h-full bg-[var(--accent-ink)]"
+                            style={{ width: `${Math.min(100, prog.pct)}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
 
-                    {prog && prog.pct > 0 && (
-                      <div className="mt-3 h-[2px] w-full bg-[var(--rule-hairline)]">
-                        <div
-                          className="h-full bg-[var(--accent-ink)]"
-                          style={{ width: `${Math.min(100, prog.pct)}%` }}
-                        />
+                    <div className="pt-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]">
+                        <span className="text-[var(--accent-ink)] font-medium truncate">
+                          {book.category_label}
+                        </span>
+                        <span className="shrink-0">
+                          {toBanglaNumber(book.reading_time_minutes)} মিনিট
+                        </span>
                       </div>
-                    )}
-                  </div>
 
-                  <div className="pt-3.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]">
-                      <span className="text-[var(--accent-ink)] font-medium truncate">
-                        {book.category_label}
-                      </span>
-                      <span className="shrink-0">
-                        {toBanglaNumber(book.reading_time_minutes)} মিনিট
-                      </span>
+                      <h2 className="font-displayBn text-lg sm:text-[21px] leading-[1.3] text-[var(--ink-primary)] group-hover:text-[var(--accent-ink)] transition-colors line-clamp-2">
+                        {book.title}
+                      </h2>
+
+                      <p className="font-serifBn text-xs sm:text-[13px] text-[var(--ink-secondary)] line-clamp-2 leading-[1.75]">
+                        {book.excerpt || book.subtitle}
+                      </p>
                     </div>
-
-                    <h2 className="font-displayBn text-lg sm:text-[21px] leading-[1.3] text-[var(--ink-primary)] group-hover:text-[var(--accent-ink)] transition-colors line-clamp-2">
-                      {book.title}
-                    </h2>
-
-                    <p className="font-serifBn text-xs sm:text-[13px] text-[var(--ink-secondary)] line-clamp-2 leading-[1.75]">
-                      {book.excerpt || book.subtitle}
-                    </p>
-                  </div>
-                </Link>
+                  </Link>
+                </div>
               );
             })}
           </div>
@@ -787,6 +831,24 @@ export default function BookShelfClient({
               className="hover:text-[var(--ink-primary)] transition-colors"
             >
               ধারাবাহিক উপন্যাস
+            </Link>
+            <Link
+              href="/about"
+              className="hover:text-[var(--ink-primary)] transition-colors"
+            >
+              আমাদের সম্পর্কে
+            </Link>
+            <Link
+              href="/contact"
+              className="hover:text-[var(--ink-primary)] transition-colors"
+            >
+              যোগাযোগ
+            </Link>
+            <Link
+              href="/privacy"
+              className="hover:text-[var(--ink-primary)] transition-colors"
+            >
+              গোপনীয়তা
             </Link>
             <a
               href={settings.facebook_page_url}

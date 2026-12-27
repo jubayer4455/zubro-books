@@ -152,7 +152,7 @@ export async function getPreStoredScript(
       return null;
     }
 
-    // Never emit legacy suspended Vercel Blob URLs
+    // Filter out any legacy invalid external storage URLs
     const cleanSegments = data.segments.map((seg) => ({
       ...seg,
       audioUrl: isValidLiveStorageUrl(seg.audioUrl) ? seg.audioUrl : undefined,

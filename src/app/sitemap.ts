@@ -33,6 +33,24 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "daily" as const,
       priority: 0.85,
     })),
+    {
+      url: `${SITE_URL}/about`,
+      lastModified: latestDate,
+      changeFrequency: "monthly",
+      priority: 0.5,
+    },
+    {
+      url: `${SITE_URL}/contact`,
+      lastModified: latestDate,
+      changeFrequency: "monthly",
+      priority: 0.4,
+    },
+    {
+      url: `${SITE_URL}/privacy`,
+      lastModified: latestDate,
+      changeFrequency: "monthly",
+      priority: 0.4,
+    },
   ];
 
   const bookEntries: MetadataRoute.Sitemap = (books || []).map((b) => ({

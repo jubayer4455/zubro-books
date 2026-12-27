@@ -74,18 +74,20 @@ export default function AdminDashboardPage() {
     setTimeout(() => setToast(""), 3500);
   };
 
-  const fetchDashboard = async (pw: string) => {
+  const fetchDashboard = async (pw?: string) => {
     setLoading(true);
     setErrorMsg("");
     try {
       const res = await fetch("/api/admin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "list_books", password: pw }),
+        body: JSON.stringify(
+          pw ? { action: "list_books", password: pw } : { action: "list_books" }
+        ),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setErrorMsg(data.error || "পাসওয়ার্ড সঠিক নয়।");
+        if (pw) setErrorMsg(data.error || "পাসওয়ার্ড সঠিক নয়।");
         setAuthenticated(false);
       } else {
         setBooks(data.books || []);
@@ -93,21 +95,17 @@ export default function AdminDashboardPage() {
         if (data.settings)
           setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
         setAuthenticated(true);
-        sessionStorage.setItem("zubro_admin_pw", pw);
+        setPassword("");
       }
     } catch {
-      setErrorMsg("সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।");
+      if (pw) setErrorMsg("সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    const saved = sessionStorage.getItem("zubro_admin_pw");
-    if (saved) {
-      setPassword(saved);
-      fetchDashboard(saved);
-    }
+    fetchDashboard();
   }, []);
 
   const handleLogin = (e: React.FormEvent) => {
@@ -115,8 +113,14 @@ export default function AdminDashboardPage() {
     fetchDashboard(password);
   };
 
-  const handleLogout = () => {
-    sessionStorage.removeItem("zubro_admin_pw");
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "logout" }),
+      });
+    } catch {}
     setAuthenticated(false);
     setPassword("");
   };
@@ -323,6 +327,27 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const handlePregenRadio = async (slug: string) => {
+    setLoading(true);
+    setErrorMsg("");
+    try {
+      const res = await fetch(
+        `/api/radio/book/${encodeURIComponent(slug)}?fresh=1&v=7`,
+        { method: "GET" }
+      );
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        showNotice(`“${slug}” এর রেডিও স্ক্রিপ্ট হালনাগাদ হয়েছে।`);
+      } else {
+        setErrorMsg(data.error || "রেডিও স্ক্রিপ্ট তৈরি করা যায়নি।");
+      }
+    } catch {
+      setErrorMsg("রেডিও রিফ্রেশ সংযোগে ত্রুটি।");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPass.length < 6 || newPass !== confirmPass) {
@@ -337,14 +362,11 @@ export default function AdminDashboardPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "change_password",
-          oldPassword: password,
           newPassword: newPass,
         }),
       });
       const data = await res.json();
       if (data.ok) {
-        setPassword(newPass);
-        sessionStorage.setItem("zubro_admin_pw", newPass);
         setNewPass("");
         setConfirmPass("");
         showNotice("পাসওয়ার্ড সফলভাবে পরিবর্তিত হয়েছে।");
@@ -377,14 +399,22 @@ export default function AdminDashboardPage() {
           )}
 
           <form onSubmit={handleLogin} className="space-y-4">
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="অ্যাডমিন পাসওয়ার্ড..."
-              className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] focus:border-[#191613] focus:outline-none text-sm"
-            />
+            <div>
+              <label htmlFor="admin-login-pw" className="sr-only">
+                অ্যাডমিন পাসওয়ার্ড
+              </label>
+              <input
+                id="admin-login-pw"
+                type="password"
+                name="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="অ্যাডমিন পাসওয়ার্ড..."
+                className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] focus:border-[#191613] focus:outline-none text-sm"
+              />
+            </div>
             <button
               type="submit"
               disabled={loading}
@@ -596,6 +626,14 @@ export default function AdminDashboardPage() {
                     <span>সম্পাদনা</span>
                   </button>
                   <button
+                    type="button"
+                    onClick={() => handlePregenRadio(b.slug)}
+                    className="px-3 py-2 border border-[#D6CCBC] hover:border-[#8B261D] text-xs text-[#4E473F] hover:text-[#8B261D]"
+                    title="রেডিও স্ক্রিপ্ট রিফ্রেশ করুন"
+                  >
+                    রেডিও রিফ্রেশ
+                  </button>
+                  <button
                     onClick={() => handleArchiveBook(b)}
                     className="p-2 border border-[#D6CCBC] hover:border-[#8B261D] text-[#8B261D]"
                     title="তালিকা থেকে সরান"
@@ -758,6 +796,70 @@ export default function AdminDashboardPage() {
                       <option value={5}>কালো লেটারপ্রেস সংস্করণ</option>
                     </select>
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs text-[#575047] mb-1.5">
+                      URL Slug (ইংরেজিতে)
+                    </label>
+                    <input
+                      type="text"
+                      value={editingBook.slug || ""}
+                      onChange={(e) =>
+                        setEditingBook({
+                          ...editingBook,
+                          slug: e.target.value
+                            .toLowerCase()
+                            .replace(/[^a-z0-9-_]/g, ""),
+                        })
+                      }
+                      placeholder="story-slug"
+                      className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] focus:border-[#191613] focus:outline-none text-sm"
+                    />
+                  </div>
+                  {(editingBook.category === "series" || editingBook.is_series) && (
+                    <>
+                      <div>
+                        <label className="block text-xs text-[#575047] mb-1.5">
+                          বর্তমান পর্ব সংখ্যা
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          value={editingBook.current_episode ?? 1}
+                          onChange={(e) =>
+                            setEditingBook({
+                              ...editingBook,
+                              is_series: true,
+                              current_episode: Number(e.target.value) || 1,
+                            })
+                          }
+                          className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] focus:border-[#191613] focus:outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#575047] mb-1.5">
+                          মোট পর্ব সংখ্যা
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          value={editingBook.total_episodes ?? 4}
+                          onChange={(e) =>
+                            setEditingBook({
+                              ...editingBook,
+                              is_series: true,
+                              total_episodes: Number(e.target.value) || 4,
+                            })
+                          }
+                          className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] focus:border-[#191613] focus:outline-none text-sm"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div>
@@ -935,6 +1037,32 @@ export default function AdminDashboardPage() {
             </div>
             <div>
               <label className="block text-xs text-[#575047] mb-1">
+                হিরো ব্যাজ (ছোট লেবেল)
+              </label>
+              <input
+                type="text"
+                value={settings.hero_badge}
+                onChange={(e) =>
+                  setSettings({ ...settings, hero_badge: e.target.value })
+                }
+                className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[#575047] mb-1">
+                হিরো পরিচিতি (সাইটের বিবরণ)
+              </label>
+              <textarea
+                rows={3}
+                value={settings.hero_description}
+                onChange={(e) =>
+                  setSettings({ ...settings, hero_description: e.target.value })
+                }
+                className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] text-sm font-serifBn"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[#575047] mb-1">
                 বিশেষ ঘোষণা বার (খালি রাখলে বন্ধ থাকবে)
               </label>
               <input
@@ -968,24 +1096,38 @@ export default function AdminDashboardPage() {
               নতুন পাসওয়ার্ড নির্ধারণ করুন
             </h3>
             <div>
-              <label className="block text-xs text-[#575047] mb-1">
+              <label
+                htmlFor="admin-new-pass"
+                className="block text-xs text-[#575047] mb-1"
+              >
                 নতুন পাসওয়ার্ড
               </label>
               <input
+                id="admin-new-pass"
                 type="password"
+                name="new-password"
+                autoComplete="new-password"
                 required
+                minLength={6}
                 value={newPass}
                 onChange={(e) => setNewPass(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs text-[#575047] mb-1">
+              <label
+                htmlFor="admin-confirm-pass"
+                className="block text-xs text-[#575047] mb-1"
+              >
                 পুনরায় নতুন পাসওয়ার্ড দিন
               </label>
               <input
+                id="admin-confirm-pass"
                 type="password"
+                name="confirm-new-password"
+                autoComplete="new-password"
                 required
+                minLength={6}
                 value={confirmPass}
                 onChange={(e) => setConfirmPass(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-white border border-[#CFC5B4] text-sm"

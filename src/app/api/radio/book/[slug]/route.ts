@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseClient } from "@/lib/supabase";
+import { isAuthorizedInternalRequest } from "@/lib/admin-auth";
 import {
   buildCastList,
   detectStoryNarratorGender,
@@ -414,8 +415,10 @@ export async function GET(
   try {
     const { slug } = await context.params;
     const reqNarrator = (req.nextUrl.searchParams.get("narrator") || "").trim();
-    const version = (req.nextUrl.searchParams.get("v") || "3").trim();
-    const bypassCache = req.nextUrl.searchParams.get("fresh") === "1";
+    const rawVersion = (req.nextUrl.searchParams.get("v") || "7").trim();
+    const version = rawVersion === "3" || rawVersion === "7" ? rawVersion : "7";
+    const wantsFresh = req.nextUrl.searchParams.get("fresh") === "1";
+    const bypassCache = wantsFresh ? await isAuthorizedInternalRequest(req) : false;
     const blobNarratorKey = reqNarrator || "default";
     const cacheKey = `${version}::${slug}::${blobNarratorKey}`;
     const supabase = getSupabaseClient();
@@ -465,7 +468,7 @@ export async function GET(
           status: 200,
           headers: {
             "Cache-Control": storedReady ? cacheHeader : "public, max-age=15, s-maxage=15",
-            "X-Zubro-Script-Cache": "BLOB",
+            "X-Zubro-Script-Cache": "STORAGE",
           },
         });
       }

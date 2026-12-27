@@ -6,7 +6,7 @@ import {
   ZubroBook,
   ZubroSettings,
 } from "@/lib/supabase";
-import { buildWebsiteJsonLd } from "@/lib/seo";
+import { buildWebsiteJsonLd, safeJsonLd } from "@/lib/seo";
 import BookShelfClient from "@/components/BookShelfClient";
 
 export const revalidate = 30;
@@ -35,7 +35,7 @@ export default async function HomePage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <BookShelfClient books={books} settings={settings} />
     </>

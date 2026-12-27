@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -73,6 +74,24 @@ const SLEEP_OPTIONS: { id: SleepOption; label: string }[] = [
 ];
 
 const SPEED_OPTIONS = [0.85, 1, 1.15, 1.25];
+
+function formatSpeakerDisplay(
+  label: string | undefined,
+  role: SpeakerRole
+): string {
+  const raw = String(label || "").trim();
+  const normalized = raw.toLowerCase();
+  if (!raw || normalized === "female_ghost") {
+    return role === "female_ghost" ? "অদৃশ্য নারী কণ্ঠ" : "অদৃশ্য কণ্ঠ";
+  }
+  if (normalized === "ghost" || normalized === "spirit") return "অদৃশ্য কণ্ঠ";
+  if (normalized === "narrator" || normalized === "storyteller") return "কথক";
+  if (/^male_?\d*$/.test(normalized)) return "পুরুষ চরিত্র";
+  if (/^female_?\d*$/.test(normalized)) return "নারী চরিত্র";
+  if (normalized === "elder_male") return "বয়স্ক পুরুষ";
+  if (normalized === "elder_female") return "বয়স্ক নারী";
+  return raw;
+}
 
 function speakerBadgeClasses(role: SpeakerRole): string {
   switch (role) {
@@ -174,7 +193,6 @@ export function NightRadioProvider({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [segProgress, setSegProgress] = useState(0);
   const [copiedShare, setCopiedShare] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -191,6 +209,8 @@ export function NightRadioProvider({
       }
     >
   >(new Map());
+  const segProgressRef = useRef(0);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
   const playReqIdRef = useRef(0);
   const sleepTimerRef = useRef<number | null>(null);
   const gapTimerRef = useRef<number | null>(null);
@@ -358,7 +378,12 @@ export function NightRadioProvider({
       setIsLoading(true);
       setErrorMsg("");
       setSegIndex(clampedIdx);
-      setSegProgress(0);
+      segProgressRef.current = 0;
+      if (progressBarRef.current) {
+        const basePct =
+          segs.length > 0 ? Math.round((clampedIdx / segs.length) * 100) : 0;
+        progressBarRef.current.style.width = `${basePct}%`;
+      }
       setActiveMood(seg.sceneMood || "night_quiet");
 
       // Persist resume position immediately!
@@ -801,7 +826,9 @@ export function NightRadioProvider({
     try {
       const seg = segments[segIndex];
       const speakerInfo = seg
-        ? `${seg.speakerLabel} · ${ALL_CAST_VOICES[seg.voice]?.name || ""}`
+        ? `${formatSpeakerDisplay(seg.speakerLabel, seg.speakerRole)} · ${
+            ALL_CAST_VOICES[seg.voice]?.name || ""
+          }`
         : RADIO_VOICES.find((v) => v.id === narratorVoice)?.name || "কথক";
       navigator.mediaSession.metadata = new MediaMetadata({
         title: currentBook.title,
@@ -846,32 +873,55 @@ export function NightRadioProvider({
       : ambientChoice === "auto"
       ? activeMoodMeta.shortLabel
       : SOUND_OPTIONS.find((s) => s.id === ambientChoice)?.label || "";
-  const overallPct =
+  // Escape key collapses expanded Radio Studio drawer cleanly
+  useEffect(() => {
+    if (!isExpanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isExpanded]);
+
+  const contextValue = useMemo<RadioContextValue>(
+    () => ({
+      isOpen,
+      isPlaying,
+      isLoading,
+      currentBook,
+      activeSegment,
+      activeSegIndex: segIndex,
+      segments,
+      openRadio,
+      playBookOnRadio,
+      jumpToSegmentBySnippet,
+      togglePlay,
+      closeRadio,
+    }),
+    [
+      isOpen,
+      isPlaying,
+      isLoading,
+      currentBook,
+      activeSegment,
+      segIndex,
+      segments,
+      openRadio,
+      playBookOnRadio,
+      jumpToSegmentBySnippet,
+      togglePlay,
+      closeRadio,
+    ]
+  );
+
+  const initialOverallPct =
     segments.length > 0
-      ? Math.min(
-          100,
-          Math.round(((segIndex + segProgress) / segments.length) * 100)
-        )
+      ? Math.min(100, Math.round((segIndex / segments.length) * 100))
       : 0;
 
   return (
-    <RadioContext.Provider
-      value={{
-        isOpen,
-        isPlaying,
-        isLoading,
-        currentBook,
-        activeSegment,
-        activeSegIndex: segIndex,
-        segments,
-        openRadio,
-        playBookOnRadio,
-        jumpToSegmentBySnippet,
-        togglePlay,
-        closeRadio,
-      }}
-    >
-      <div className={isOpen ? "pb-20 sm:pb-24" : ""}>{children}</div>
+    <RadioContext.Provider value={contextValue}>
+      <div className={isOpen ? "pb-24 sm:pb-28" : ""}>{children}</div>
 
       <audio
         ref={audioRef}
@@ -879,7 +929,19 @@ export function NightRadioProvider({
         onEnded={handleSegmentEnded}
         onTimeUpdate={(e) => {
           const el = e.currentTarget;
-          if (el.duration > 0) setSegProgress(el.currentTime / el.duration);
+          if (el.duration > 0 && segments.length > 0) {
+            const p = el.currentTime / el.duration;
+            if (Math.abs(p - segProgressRef.current) >= 0.025 || p >= 0.99) {
+              segProgressRef.current = p;
+              if (progressBarRef.current) {
+                const overall = Math.min(
+                  100,
+                  Math.round(((segIndex + p) / segments.length) * 100)
+                );
+                progressBarRef.current.style.width = `${overall}%`;
+              }
+            }
+          }
         }}
         onError={() => {
           if (isPlaying) {
@@ -898,17 +960,18 @@ export function NightRadioProvider({
         >
           <div className="h-[2px] w-full bg-[#2E261F]">
             <div
+              ref={progressBarRef}
               className="h-full bg-[#CF6D4F] transition-all duration-300"
-              style={{ width: `${overallPct}%` }}
+              style={{ width: `${initialOverallPct}%` }}
             />
           </div>
 
           {isExpanded && (
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 border-b border-[#2E261F] max-h-[66vh] overflow-y-auto space-y-4">
+            <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 border-b border-[#2E261F] max-h-[68vh] overflow-y-auto overflow-x-hidden space-y-4">
               {/* Genre Stations + Share Timestamp */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] text-[#CF6D4F] font-medium shrink-0 mr-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-[#E07D5F] font-medium shrink-0 mr-1">
                     <Radio className="w-3.5 h-3.5" />
                     <span>স্টেশন:</span>
                   </span>
@@ -916,7 +979,7 @@ export function NightRadioProvider({
                     <button
                       key={g.id}
                       onClick={() => openRadio(g.id)}
-                      className={`px-3 py-1 rounded-[2px] text-xs whitespace-nowrap border transition-colors ${
+                      className={`px-2.5 sm:px-3 py-1.5 rounded-[2px] text-xs whitespace-nowrap border transition-colors ${
                         genre === g.id
                           ? "bg-[#CF6D4F] border-[#CF6D4F] text-[#151210] font-semibold"
                           : "border-[#3A3128] text-[#C8BCAE] hover:border-[#8C7A68]"
@@ -931,7 +994,7 @@ export function NightRadioProvider({
                   <button
                     onClick={handleShareMoment}
                     title="এই অংশটির লিংক কপি করুন"
-                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 border border-[#3A3128] rounded-[2px] text-[11px] text-[#C8BCAE] hover:border-[#CF6D4F] hover:text-[#FAF3EA] transition-colors"
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#3A3128] rounded-[2px] text-[11px] text-[#C8BCAE] hover:border-[#CF6D4F] hover:text-[#FAF3EA] transition-colors"
                   >
                     {copiedShare ? (
                       <>
@@ -941,7 +1004,7 @@ export function NightRadioProvider({
                     ) : (
                       <>
                         <Share2 className="w-3 h-3" />
-                        <span className="hidden sm:inline">অংশ শেয়ার</span>
+                        <span>অংশ শেয়ার</span>
                       </>
                     )}
                   </button>
@@ -950,7 +1013,7 @@ export function NightRadioProvider({
 
               {/* Live Follow-Along Audio Drama Script + Speaker, Mood & SFX */}
               {activeSegment && (
-                <div className="bg-[#1D1915] border border-[#322A22] px-4 py-3 rounded-[2px] space-y-2">
+                <div className="bg-[#1D1915] border border-[#322A22] px-3.5 sm:px-4 py-3 rounded-[2px] space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
@@ -958,9 +1021,18 @@ export function NightRadioProvider({
                           activeSegment.speakerRole
                         )}`}
                       >
-                        {activeSegment.speakerLabel} ·{" "}
-                        {ALL_CAST_VOICES[activeSegment.voice]?.name ||
-                          activeSegment.voice}
+                        {(() => {
+                          const dispLabel = formatSpeakerDisplay(
+                            activeSegment.speakerLabel,
+                            activeSegment.speakerRole
+                          );
+                          const vName =
+                            ALL_CAST_VOICES[activeSegment.voice]?.name ||
+                            activeSegment.voice;
+                          return dispLabel.includes(vName)
+                            ? dispLabel
+                            : `${dispLabel} · ${vName}`;
+                        })()}
                       </span>
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-[2px] border text-[10px] ${activeMoodMeta.colorClass}`}
@@ -973,7 +1045,7 @@ export function NightRadioProvider({
                           {activeSfxBadge}
                         </span>
                       )}
-                      <span className="text-[#9E9080]">
+                      <span className="text-[#A89B8B]">
                         {activeSegment.chapterTitle} · অংশ{" "}
                         {toBanglaNumber(segIndex + 1)}/
                         {toBanglaNumber(segments.length)}
@@ -982,7 +1054,7 @@ export function NightRadioProvider({
                     {currentBook && (
                       <Link
                         href={`/book/${currentBook.slug}`}
-                        className="text-[#CF6D4F] hover:underline"
+                        className="text-[#E07D5F] hover:underline"
                       >
                         বইয়ের পাতায় পড়ুন →
                       </Link>
@@ -1002,23 +1074,29 @@ export function NightRadioProvider({
                 </div>
               )}
 
-              {/* Story Cast Lineup */}
+              {/* Story Cast Lineup — wraps cleanly on 390px mobile without clipping or duplicating voice names */}
               {cast.length > 1 && (
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                   <span className="inline-flex items-center gap-1 text-[11px] text-[#A89B8B] shrink-0">
-                    <Users className="w-3.5 h-3.5 text-[#CF6D4F]" />
+                    <Users className="w-3.5 h-3.5 text-[#E07D5F]" />
                     কণ্ঠশিল্পী{aiDirected ? " (AI কাস্ট)" : ""}:
                   </span>
-                  {cast.map((m, idx) => (
-                    <span
-                      key={`${m.role}-${m.label}-${idx}`}
-                      className={`shrink-0 px-2 py-0.5 rounded-[2px] border text-[10px] ${speakerBadgeClasses(
-                        m.role
-                      )}`}
-                    >
-                      {m.label} — {m.voiceName}
-                    </span>
-                  ))}
+                  {cast.map((m, idx) => {
+                    const dispLabel = formatSpeakerDisplay(m.label, m.role);
+                    const chipText = dispLabel.includes(m.voiceName)
+                      ? dispLabel
+                      : `${dispLabel} (${m.voiceName})`;
+                    return (
+                      <span
+                        key={`${m.role}-${m.label}-${idx}`}
+                        className={`px-2 py-0.5 rounded-[2px] border text-[10px] ${speakerBadgeClasses(
+                          m.role
+                        )}`}
+                      >
+                        {chipText}
+                      </span>
+                    );
+                  })}
                 </div>
               )}
 
@@ -1028,19 +1106,19 @@ export function NightRadioProvider({
                   <p className="text-[11px] text-[#A89B8B]">
                     মূল কথকের কণ্ঠ (স্টুডিও ওয়ার্ম সাউন্ড · অটো কাস্ট)
                   </p>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {RADIO_VOICES.map((v) => (
                       <button
                         key={v.id}
                         onClick={() => handleNarratorChange(v.id)}
-                        className={`px-2.5 py-1.5 border rounded-[2px] text-left transition-colors ${
+                        className={`px-2 py-1.5 border rounded-[2px] text-left transition-colors min-w-0 ${
                           narratorVoice === v.id
                             ? "border-[#CF6D4F] bg-[#CF6D4F]/15 text-[#F6EFE6]"
                             : "border-[#322A22] text-[#B5A897] hover:border-[#6A5C4D]"
                         }`}
                       >
-                        <span className="font-medium block">{v.name}</span>
-                        <span className="text-[10px] opacity-75">{v.role}</span>
+                        <span className="font-medium block truncate">{v.name}</span>
+                        <span className="text-[10px] opacity-80 block truncate">{v.role}</span>
                       </button>
                     ))}
                   </div>
@@ -1052,7 +1130,7 @@ export function NightRadioProvider({
                       {ambientChoice === "off" ? (
                         <VolumeX className="w-3.5 h-3.5" />
                       ) : (
-                        <Volume2 className="w-3.5 h-3.5 text-[#CF6D4F]" />
+                        <Volume2 className="w-3.5 h-3.5 text-[#E07D5F]" />
                       )}
                       আবহ:
                     </span>
@@ -1075,7 +1153,7 @@ export function NightRadioProvider({
                       className={`px-2 py-1 border rounded-[2px] text-[11px] transition-colors ${
                         sfxEnabled
                           ? "border-[#DFBA78] text-[#F5D38E] bg-[#2B2212]"
-                          : "border-[#322A22] text-[#7D7165]"
+                          : "border-[#322A22] text-[#A39686]"
                       }`}
                     >
                       SFX {sfxEnabled ? "চালু" : "বন্ধ"}
@@ -1209,11 +1287,15 @@ export function NightRadioProvider({
                     ? "অডিও ড্রামার কণ্ঠ তৈরি হচ্ছে..."
                     : currentBook && activeSegment
                     ? (() => {
+                        const dispLabel = formatSpeakerDisplay(
+                          activeSegment.speakerLabel,
+                          activeSegment.speakerRole
+                        );
                         const vName =
                           ALL_CAST_VOICES[activeSegment.voice]?.name || "কথক";
-                        const who = activeSegment.speakerLabel.includes(vName)
-                          ? activeSegment.speakerLabel
-                          : `${activeSegment.speakerLabel} (${vName})`;
+                        const who = dispLabel.includes(vName)
+                          ? dispLabel
+                          : `${dispLabel} (${vName})`;
                         return `${who} · ${toBanglaNumber(
                           segIndex + 1
                         )}/${toBanglaNumber(
@@ -1228,6 +1310,7 @@ export function NightRadioProvider({
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 onClick={() => skipBook(-1)}
+                aria-label="পূর্ববর্তী গল্প"
                 title="পূর্ববর্তী গল্প"
                 className="p-2 text-[#C8BCAE] hover:text-[#FAF4EB] transition-colors hidden xs:inline-flex"
               >
@@ -1251,6 +1334,7 @@ export function NightRadioProvider({
 
               <button
                 onClick={() => skipBook(1)}
+                aria-label="পরবর্তী গল্প"
                 title="পরবর্তী গল্প"
                 className="p-2 text-[#C8BCAE] hover:text-[#FAF4EB] transition-colors"
               >
@@ -1260,6 +1344,7 @@ export function NightRadioProvider({
               <button
                 type="button"
                 aria-expanded={isExpanded}
+                aria-label={isExpanded ? "সংকুচিত করুন" : "রেডিও স্টুডিও খুলুন"}
                 onClick={() => setIsExpanded((v) => !v)}
                 title={isExpanded ? "সংকুচিত করুন" : "রেডিও স্টুডিও খুলুন"}
                 className="p-2 text-[#E6DDD0] hover:text-[#FFFFFF] transition-colors"
@@ -1273,6 +1358,7 @@ export function NightRadioProvider({
 
               <button
                 type="button"
+                aria-label="রেডিও বন্ধ করুন"
                 onClick={closeRadio}
                 title="রেডিও বন্ধ করুন"
                 className="p-2 text-[#C2B6A6] hover:text-[#FFFFFF] transition-colors"

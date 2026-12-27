@@ -1,4 +1,4 @@
-import React from "react";
+import React, { cache } from "react";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import {
@@ -7,25 +7,33 @@ import {
   ZubroBook,
   ZubroReaderNote,
 } from "@/lib/supabase";
-import { buildBookJsonLd, buildBookKeywords, SITE_URL } from "@/lib/seo";
+import {
+  buildBookJsonLd,
+  buildBookKeywords,
+  safeJsonLd,
+  SITE_URL,
+} from "@/lib/seo";
 import BookReaderView from "@/components/BookReaderView";
 
 export const revalidate = 30;
+
+const getPublishedBookBySlug = cache(async (slug: string) => {
+  const supabase = getSupabaseClient();
+  const { data } = await supabase
+    .from("zubro_books")
+    .select("*")
+    .eq("slug", slug)
+    .eq("is_published", true)
+    .eq("is_archived", false)
+    .maybeSingle();
+  return data as ZubroBook | null;
+});
 
 export async function generateMetadata(context: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await context.params;
-  const supabase = getSupabaseClient();
-  const { data: book } = await supabase
-    .from("zubro_books")
-    .select(
-      "title, subtitle, category, category_label, excerpt, cover_image_url, published_at"
-    )
-    .eq("slug", slug)
-    .eq("is_published", true)
-    .eq("is_archived", false)
-    .maybeSingle();
+  const book = await getPublishedBookBySlug(slug);
 
   if (!book) {
     return {
@@ -35,7 +43,13 @@ export async function generateMetadata(context: {
   }
 
   const canonicalUrl = `${SITE_URL}/book/${slug}`;
-  const absCoverUrl = `${SITE_URL}/api/cover/${slug}?ed=2`;
+  const absCoverUrl = book.cover_image_url
+    ? `${SITE_URL}/api/cover/${slug}?ed=2`
+    : `${SITE_URL}/api/og?title=${encodeURIComponent(
+        book.title
+      )}&cat=${encodeURIComponent(book.category_label || "বাংলা গল্প")}`;
+  const ogWidth = book.cover_image_url ? 720 : 1200;
+  const ogHeight = book.cover_image_url ? 1080 : 630;
   const desc =
     book.excerpt ||
     book.subtitle ||
@@ -61,8 +75,8 @@ export async function generateMetadata(context: {
       images: [
         {
           url: absCoverUrl,
-          width: 720,
-          height: 1080,
+          width: ogWidth,
+          height: ogHeight,
           alt: `${book.title} — ${book.category_label || "বাংলা গল্প"} বইয়ের প্রচ্ছদ`,
         },
       ],
@@ -80,66 +94,47 @@ export default async function BookDetailPage(context: {
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await context.params;
-  const supabase = getSupabaseClient();
-
-  const { data: book } = await supabase
-    .from("zubro_books")
-    .select("*")
-    .eq("slug", slug)
-    .eq("is_published", true)
-    .eq("is_archived", false)
-    .maybeSingle();
+  const book = await getPublishedBookBySlug(slug);
 
   if (!book) {
     notFound();
   }
 
-  const [{ data: sameCatRelated }, { data: otherRelated }, { data: notes }] =
-    await Promise.all([
-      supabase
-        .from("zubro_books")
-        .select(BOOK_LIST_COLUMNS)
-        .eq("is_published", true)
-        .eq("is_archived", false)
-        .eq("category", book.category)
-        .neq("slug", slug)
-        .order("published_at", { ascending: false })
-        .limit(3),
-      supabase
-        .from("zubro_books")
-        .select(BOOK_LIST_COLUMNS)
-        .eq("is_published", true)
-        .eq("is_archived", false)
-        .neq("slug", slug)
-        .neq("category", book.category)
-        .order("published_at", { ascending: false })
-        .limit(3),
-      supabase
-        .from("zubro_reader_notes")
-        .select("id, book_slug, reader_name, note_text, created_at")
-        .eq("book_slug", slug)
-        .eq("is_hidden", false)
-        .order("created_at", { ascending: false })
-        .limit(40),
-    ]);
+  const supabase = getSupabaseClient();
+  const [{ data: candidateRelated }, { data: notes }] = await Promise.all([
+    supabase
+      .from("zubro_books")
+      .select(BOOK_LIST_COLUMNS)
+      .eq("is_published", true)
+      .eq("is_archived", false)
+      .neq("slug", slug)
+      .order("published_at", { ascending: false })
+      .limit(12),
+    supabase
+      .from("zubro_reader_notes")
+      .select("id, book_slug, reader_name, note_text, created_at")
+      .eq("book_slug", slug)
+      .eq("is_hidden", false)
+      .order("created_at", { ascending: false })
+      .limit(40),
+  ]);
 
-  const related = [...(sameCatRelated || []), ...(otherRelated || [])].slice(
-    0,
-    3
-  );
+  const pool = (candidateRelated || []) as ZubroBook[];
+  const sameCat = pool.filter((b) => b.category === book.category);
+  const others = pool.filter((b) => b.category !== book.category);
+  const related = [...sameCat, ...others].slice(0, 3);
 
-  const typedBook = book as ZubroBook;
-  const jsonLd = buildBookJsonLd(typedBook);
+  const jsonLd = buildBookJsonLd(book);
 
   return (
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <BookReaderView
-        book={typedBook}
-        moreBooks={(related || []) as ZubroBook[]}
+        book={book}
+        moreBooks={related}
         initialNotes={(notes || []) as ZubroReaderNote[]}
       />
     </>
