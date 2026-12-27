@@ -1,27 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
-import { put } from "@vercel/blob";
 import { getSupabaseClient } from "@/lib/supabase";
 import {
   listPreStoredForSlug,
-  makeAudioBlobPath,
   makeScriptBlobPath,
-  savePreStoredScript,
+  savePreStoredAudioDetailed,
+  savePreStoredScriptDetailed,
   StoredRadioScript,
 } from "@/lib/radio-blob";
 
 export const maxDuration = 30;
 
-async function isAuthorizedStoreRequest(req: NextRequest): Promise<boolean> {
+async function resolveStoreToken(req: NextRequest): Promise<string | null> {
   const authHeader = (req.headers.get("authorization") || "").trim();
   const token = authHeader.startsWith("Bearer ")
     ? authHeader.slice(7).trim()
     : (req.headers.get("x-zubro-store-key") || "").trim();
 
-  if (!token) return false;
+  if (!token) return null;
 
   const configuredKey = (process.env.ZUBRO_AUDIO_STORE_KEY || "").trim();
   if (configuredKey && token === configuredKey) {
-    return true;
+    return configuredKey;
   }
 
   try {
@@ -29,10 +28,13 @@ async function isAuthorizedStoreRequest(req: NextRequest): Promise<boolean> {
     const { data } = await supabase.rpc("zubro_verify_admin", {
       p_password: token,
     });
-    return Boolean(data);
+    if (Boolean(data)) {
+      return configuredKey || token;
+    }
   } catch {
-    return false;
+    // Unauthorized
   }
+  return null;
 }
 
 export async function GET(req: NextRequest) {
@@ -46,6 +48,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     ok: true,
     slug,
+    storage: "supabase",
     hasScript,
     audioCount: audioFiles.length,
     files: inv.pathnames,
@@ -55,16 +58,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const allowed = await isAuthorizedStoreRequest(req);
-    if (!allowed) {
+    const storeKey = await resolveStoreToken(req);
+    if (!storeKey) {
       return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-    }
-
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
-      return NextResponse.json(
-        { ok: false, error: "BLOB_READ_WRITE_TOKEN is not configured" },
-        { status: 503 }
-      );
     }
 
     const body = await req.json();
@@ -84,21 +80,26 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const ext = contentType.includes("mpeg") || contentType.includes("mp3") ? "mp3" : "wav";
-      const pathname = makeAudioBlobPath(slug, segIdx, voice, ext);
       const buffer = Buffer.from(dataBase64, "base64");
-
-      const uploaded = await put(pathname, buffer, {
-        access: "public",
-        addRandomSuffix: false,
-        allowOverwrite: true,
+      const uploaded = await savePreStoredAudioDetailed(
+        slug,
+        segIdx,
+        voice,
+        buffer,
         contentType,
-        cacheControlMaxAge: 31536000,
-      });
+        storeKey
+      );
+
+      if (!uploaded.url) {
+        return NextResponse.json(
+          { ok: false, error: uploaded.error || "Supabase audio upload failed" },
+          { status: 500 }
+        );
+      }
 
       return NextResponse.json({
         ok: true,
-        pathname,
+        pathname: uploaded.pathname,
         url: uploaded.url,
         bytes: buffer.byteLength,
       });
@@ -116,11 +117,23 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const url = await savePreStoredScript(slug, narratorKey, payload);
+      const saved = await savePreStoredScriptDetailed(
+        slug,
+        narratorKey,
+        payload,
+        storeKey
+      );
+      if (!saved.url) {
+        return NextResponse.json(
+          { ok: false, error: saved.error || "Supabase script upload failed" },
+          { status: 500 }
+        );
+      }
+
       return NextResponse.json({
-        ok: Boolean(url),
+        ok: true,
         pathname: makeScriptBlobPath(slug, narratorKey),
-        url,
+        url: saved.url,
       });
     }
 

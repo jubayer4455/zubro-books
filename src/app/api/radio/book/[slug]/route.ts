@@ -392,6 +392,21 @@ ${compactTurns.join("\n")}`;
   };
 }
 
+function isSeriesScriptFresh(
+  stored: Record<string, unknown> | undefined,
+  meta: { updated_at?: string; is_series?: boolean; current_episode?: number } | null
+): boolean {
+  if (!meta) return true;
+  if (!meta.is_series) return true;
+  const storedEp = Number(stored?.currentEpisode ?? 0);
+  const liveEp = Number(meta.current_episode ?? 0);
+  if (liveEp > 0 && storedEp > 0 && liveEp !== storedEp) return false;
+  const storedTs = stored?.sourceUpdatedAt ? Date.parse(String(stored.sourceUpdatedAt)) : 0;
+  const liveTs = meta.updated_at ? Date.parse(meta.updated_at) : 0;
+  if (storedTs > 0 && liveTs > 0 && Math.abs(liveTs - storedTs) > 2000) return false;
+  return Boolean(stored?.sourceUpdatedAt);
+}
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ slug: string }> }
@@ -403,43 +418,60 @@ export async function GET(
     const bypassCache = req.nextUrl.searchParams.get("fresh") === "1";
     const blobNarratorKey = reqNarrator || "default";
     const cacheKey = `${version}::${slug}::${blobNarratorKey}`;
+    const supabase = getSupabaseClient();
 
     if (!bypassCache) {
+      // Lightweight freshness check ensures multi-episode series auto-refresh on new episodes
+      const { data: meta } = await supabase
+        .from("zubro_books")
+        .select("updated_at, is_series, current_episode")
+        .eq("slug", slug)
+        .eq("is_published", true)
+        .eq("is_archived", false)
+        .maybeSingle();
+
+      const seriesMode = Boolean(meta?.is_series);
+      const cacheHeader = seriesMode
+        ? "public, max-age=60, s-maxage=300, stale-while-revalidate=86400"
+        : "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000";
+
       const hit = scriptCache.get(cacheKey);
-      if (hit && hit.expiresAt > Date.now() && hit.payload.book?.audioPreGenerated) {
+      if (
+        hit &&
+        hit.expiresAt > Date.now() &&
+        hit.payload.book?.audioPreGenerated &&
+        isSeriesScriptFresh(hit.payload.book, meta)
+      ) {
         return NextResponse.json(hit.payload, {
           status: 200,
           headers: {
-            "Cache-Control":
-              "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000",
+            "Cache-Control": cacheHeader,
             "X-Zubro-Script-Cache": "MEM",
           },
         });
       }
 
-      // Check Permanent Vercel Blob Pre-Generated Script (0 Gemini API calls!)
-      const blobScript = await getPreStoredScript(slug, blobNarratorKey);
-      if (blobScript) {
+      // Check Permanent Supabase Storage Pre-Generated Script (0 Gemini API calls!)
+      const storedScript = await getPreStoredScript(slug, blobNarratorKey);
+      if (storedScript && isSeriesScriptFresh(storedScript.book, meta)) {
         scriptCache.set(cacheKey, {
-          expiresAt: Date.now() + 6 * 60 * 60 * 1000,
-          payload: blobScript,
+          expiresAt: Date.now() + (seriesMode ? 15 * 60 * 1000 : 6 * 60 * 60 * 1000),
+          payload: storedScript,
         });
-        return NextResponse.json(blobScript, {
+        return NextResponse.json(storedScript, {
           status: 200,
           headers: {
-            "Cache-Control":
-              "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000",
+            "Cache-Control": cacheHeader,
             "X-Zubro-Script-Cache": "BLOB",
           },
         });
       }
     }
 
-    const supabase = getSupabaseClient();
     const { data: book, error } = await supabase
       .from("zubro_books")
       .select(
-        "slug, title, subtitle, category, category_label, cover_image_url, reading_time_minutes, is_series, content, published_at"
+        "slug, title, subtitle, category, category_label, cover_image_url, reading_time_minutes, is_series, current_episode, updated_at, content, published_at"
       )
       .eq("slug", slug)
       .eq("is_published", true)
@@ -474,7 +506,7 @@ export async function GET(
       reqNarrator
     );
 
-    // Hydrate any already-stored Blob MP3/WAV URLs automatically
+    // Hydrate any already-stored Supabase Storage MP3/WAV URLs automatically
     const inv = await listPreStoredForSlug(slug);
     let hydratedCount = 0;
     const hydratedSegments = directed.segments.map((s) => {
@@ -505,6 +537,8 @@ export async function GET(
         reading_time_minutes: book.reading_time_minutes,
         recommendedVoice: directed.narratorVoice,
         totalSegments: hydratedSegments.length,
+        currentEpisode: book.current_episode ?? 0,
+        sourceUpdatedAt: book.updated_at || null,
         audioPreGenerated: allPreGenerated,
       },
       cast,
@@ -517,17 +551,21 @@ export async function GET(
     }
     if (allPreGenerated) {
       scriptCache.set(cacheKey, {
-        expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+        expiresAt: Date.now() + (isSeries ? 15 * 60 * 1000 : 6 * 60 * 60 * 1000),
         payload,
       });
     }
 
+    const doneCacheHeader = isSeries
+      ? "public, max-age=60, s-maxage=300, stale-while-revalidate=86400"
+      : "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000";
+
     return NextResponse.json(payload, {
       status: 200,
       headers: {
-        // Short CDN TTL if audio is still being pre-generated; 7-day CDN cache once all MP3s are linked!
+        // Short CDN TTL if audio is still being pre-generated; longer CDN cache once all MP3s are linked!
         "Cache-Control": allPreGenerated
-          ? "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000"
+          ? doneCacheHeader
           : "public, max-age=15, s-maxage=15",
         "X-Zubro-Script-Cache": allPreGenerated ? "HYDRATED" : "GEN",
       },
